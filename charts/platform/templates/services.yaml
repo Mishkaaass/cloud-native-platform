@@ -1,0 +1,31 @@
+{{- range $name, $selector := dict "gateway" (dict "role" "gateway") "gateway-stable" (dict "role" "gateway" "track" "stable") "inventory" (dict "role" "inventory") }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: dispatch
+    {{- toYaml $selector | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}
+{{- if .Values.canary.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-canary
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: dispatch
+    role: gateway
+    track: canary
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+{{- end }}

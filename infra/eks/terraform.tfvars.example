@@ -1,0 +1,5 @@
+# EXAMPLE ONLY. No AWS credentials or real account identifiers belong here.
+region              = "us-east-1"
+availability_zones  = ["us-east-1a", "us-east-1b"]
+admin_principal_arn = "arn:aws:iam::111122223333:role/ExampleLabOperator"
+cluster_name        = "dispatch-eks-lab"

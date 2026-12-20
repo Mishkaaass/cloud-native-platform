@@ -1,0 +1,91 @@
+name: Cloud-native verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloud-native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source:
+    name: Source and process tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: go vet ./... && go test -race -cover ./...
+      - run: python3 -m unittest discover -s tests -v
+      - run: bash -n scripts/setup-trivy.sh
+  iac:
+    name: Helm and Terraform plan contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tools.py && python3 scripts/tools.py --terraform
+      - run: |
+          .lab/bin/helm lint charts/platform
+          .lab/bin/helm template platform charts/platform > "$RUNNER_TEMP/stable.yaml"
+          .lab/bin/helm template platform charts/platform --set canary.enabled=true --set hpa.enabled=false > "$RUNNER_TEMP/canary.yaml"
+      - run: |
+          .lab/bin/terraform -chdir=infra/eks init -backend=false -input=false
+          .lab/bin/terraform -chdir=infra/eks validate
+          .lab/bin/terraform -chdir=infra/eks test -no-color
+  security:
+    name: Secrets and IaC security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-trivy.sh
+      - run: trivy fs --scanners secret --skip-dirs .git --exit-code 1 .
+      - run: |
+          trivy config --severity HIGH,CRITICAL --exit-code 1 infra/eks
+          trivy config --severity HIGH,CRITICAL --exit-code 1 charts/platform
+          trivy config --severity HIGH,CRITICAL --exit-code 1 Dockerfile
+  runtime:
+    name: Real Kubernetes acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-trivy.sh
+      - run: python3 scripts/tools.py
+      - run: python3 scripts/lab.py up --scan
+      - run: python3 scripts/lab.py acceptance
+      - if: failure()
+        run: python3 scripts/lab.py status || true
+      - if: always()
+        run: if test -f .lab/kubeconfig; then python3 scripts/lab.py down --yes; fi
+  gitops:
+    name: Argo CD GitOps reconciliation
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-trivy.sh
+      - run: python3 scripts/tools.py
+      - run: python3 scripts/lab.py up --mode gitops --scan
+      - run: python3 scripts/lab.py gitops-drill
+      - if: failure()
+        run: python3 scripts/lab.py status || true
+      - if: always()
+        run: if test -f .lab/kubeconfig; then python3 scripts/lab.py down --yes; fi

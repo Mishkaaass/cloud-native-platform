@@ -1,0 +1,13 @@
+{
+ "$schema":"https://json-schema.org/draft-07/schema#", "type":"object", "additionalProperties":false,
+ "required":["image","stable","canary","inventory","hpa","resources","secretName"],
+ "properties":{
+  "image":{"type":"object","additionalProperties":false,"required":["repository","pullPolicy"],"properties":{"repository":{"type":"string","minLength":1},"pullPolicy":{"enum":["Never","IfNotPresent","Always"]}}},
+  "stable":{"type":"object","additionalProperties":false,"required":["tag","replicas"],"properties":{"tag":{"type":"string","minLength":1},"replicas":{"type":"integer","minimum":1,"maximum":5}}},
+  "canary":{"type":"object","additionalProperties":false,"required":["tag","replicas","enabled"],"properties":{"tag":{"type":"string","minLength":1},"replicas":{"type":"integer","minimum":1,"maximum":3},"enabled":{"type":"boolean"}}},
+  "inventory":{"type":"object","additionalProperties":false,"required":["tag"],"properties":{"tag":{"type":"string","minLength":1}}},
+  "secretName":{"type":"string","pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+  "hpa":{"type":"object","additionalProperties":false,"required":["enabled","minReplicas","maxReplicas","cpuTarget"],"properties":{"enabled":{"type":"boolean"},"minReplicas":{"type":"integer","minimum":2,"maximum":5},"maxReplicas":{"type":"integer","minimum":2,"maximum":8},"cpuTarget":{"type":"integer","minimum":20,"maximum":90}}},
+  "resources":{"type":"object","required":["gateway","inventory"]}
+ }
+}

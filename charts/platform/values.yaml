@@ -1,0 +1,25 @@
+image:
+  repository: cloud-native-platform
+  pullPolicy: Never
+stable:
+  tag: v1
+  replicas: 2
+canary:
+  enabled: false
+  tag: v2
+  replicas: 1
+inventory:
+  tag: v1
+secretName: inventory-credentials
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  cpuTarget: 55
+resources:
+  gateway:
+    requests: {cpu: 100m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 96Mi}
+  inventory:
+    requests: {cpu: 50m, memory: 24Mi}
+    limits: {cpu: 200m, memory: 64Mi}

@@ -1,0 +1,24 @@
+# Foundation validation record
+
+## Executed successfully before initial publication
+
+- Go 1.23.2, Linux amd64: `go test -race ./...` and `go vet ./...`.
+- Python 3.13: `python3 -m unittest discover -s tests -v` — 12 tests, all passed. Includes independent Go binaries built as v1, v2 and broken, real localhost process startup, authenticated inventory, quote totals, readiness failure, dependency outage and wrong-token behavior; also launcher ownership, credential exclusion and checksum guards.
+- Python compilation and Bash syntax check for the scanner installer.
+
+These are source and actual process-level results. They are not evidence of a running Kubernetes cluster. The attempted Chromium acceptance was blocked by the browser environment's administrator policy for localhost navigation; no screenshot or browser-pass claim is included.
+
+## Blocking verification still required
+
+The authoring environment has no working Docker engine, Helm, kubectl, k3d, Terraform, Trivy or network access for installing them. The following gates are configured in GitHub Actions but have not yet executed:
+
+- Helm lint/render and AWS provider validation/mock plan tests; review and commit the first Terraform provider lock.
+- Blocking secret, IaC and application-image vulnerability scans.
+- Real local k3d/K3s runtime: DNS and NetworkPolicy, actual ready Pods, CPU-driven HPA, recovery, canary and rollback.
+- Argo CD exact-commit reconciliation and self-healing.
+- Browser acceptance on a real lab and independent local reproduction on the reference Linux machine. macOS and WSL2 remain unverified targets.
+
+Do not create a stable release until the exact published source passes the appropriate gates and a local reference run. AWS deployment requires additional approval, real plan review and separate cloud acceptance. No cloud resources have been created and no AWS costs authorized.
+
+After successful initial CI, run `python3 scripts/protect.py` to inspect the proposed default-branch ruleset. `--apply` explicitly enables it after checking the exact main commit. The script never replaces existing protection. The four PR gates are required; the main-only GitOps gate remains a release prerequisite. The initial repository is not protected merely by publishing it.
+- Values JSON Schema validation and parse of static chart metadata, values, NetworkPolicy YAML, and workflow YAML passed with the authoring environment's parsers. This is not Helm rendering or Kubernetes API validation.

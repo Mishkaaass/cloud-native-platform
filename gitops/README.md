@@ -1,0 +1,9 @@
+# GitOps: ownership, reconciliation and drift
+
+The lab runner generates the actual AppProject and Application in `.lab/application.json` after it has verified the isolated cluster and the exact published public Git revision. The project may deploy only the Dispatch chart's namespaced resource types into `cloud-native`. The Argo CD installer is pinned to an upstream commit and Git blob. No Argo API or admin credentials are exposed. The generated Kubernetes Secret is out-of-band; it never appears in Git.
+
+Use a fresh checkout of the published `main` branch. Run `python3 scripts/tools.py`, then `python3 scripts/lab.py up --mode gitops`. The initial sync must report the exact revision and Healthy. Run `python3 scripts/lab.py gitops-drill` to deliberately change a Service selector and observe Argo CD restore the desired state. The drill verifies a subsequent real catalog request and the network isolation check.
+
+The local chart is rendered by Argo CD; do not run Helm upgrades against Argo-owned resources. The Helm release labs use a separate cluster. HPA owns `spec.replicas`; Argo ignores that field on the stable Deployment. Local images are imported into the cluster and the Application pins their content-derived tags via `valuesObject`. This is a local educational bootstrap, not a registry-backed production GitOps delivery workflow.
+
+For a cloud deployment, publish scanned immutable images to ECR, replace local image values with registry references in a reviewed environment values file, install a separately reviewed Argo CD release, and create an Application that tracks reviewed Git configuration. Promotion should be a Git change. Use restricted AppProjects, protected branches, signed image provenance, RBAC/SSO and approved registry access. Do not change the local Application into an AWS deployment target.
