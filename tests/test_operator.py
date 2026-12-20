@@ -35,6 +35,24 @@ class OperatorTests(unittest.TestCase):
         self.assertTrue(name.startswith('drill-'));self.assertFalse(pod['automountServiceAccountToken']);self.assertNotIn('env',c)
         self.assertEqual(c['imagePullPolicy'],'Never');self.assertEqual(c['securityContext']['capabilities']['drop'],['ALL'])
         self.assertEqual(job['spec']['backoffLimit'],0);self.assertEqual(job['spec']['activeDeadlineSeconds'],100)
+    def test_probe_node_scope(self):
+        valid='k3d-'+self.s['cluster']+'-server-0'
+        with mock.patch.object(lab,'apply') as apply,mock.patch.object(lab,'obj',return_value={'metadata':{'labels':{'kubernetes.io/hostname':valid}}}):
+            lab.job(self.s,['network-check','10.43.1.2','10.42.1.2'],background=True,node=valid)
+            pod=apply.call_args.args[0]['spec']['template']['spec']
+            self.assertEqual(pod['nodeSelector'],{'kubernetes.io/hostname':valid})
+            self.assertEqual(apply.call_args.args[0]['spec']['template']['metadata']['labels']['role'],'probe')
+            with self.assertRaisesRegex(lab.LabError,'outside the owned cluster'):
+                lab.job(self.s,['network-check','10.43.1.2','10.42.1.2'],background=True,node='unrelated-node')
+            self.assertEqual(apply.call_count,1)
+    def test_isolation_requires_both_controls_and_stable_target(self):
+        identity=('service-uid','pod-uid','10.43.1.2','10.42.1.2')
+        p={'metadata':{'name':'gateway-123','uid':'gateway-uid'},'spec':{'nodeName':'k3d-'+self.s['cluster']+'-server-0'},'status':{'phase':'Running','conditions':[{'type':'Ready','status':'True'}]}}
+        with mock.patch.object(lab,'inventory_identity',side_effect=[identity,identity,('service-uid','replacement','10.43.1.2','10.42.1.2')]),mock.patch.object(lab,'obj',return_value={'items':[p]}),mock.patch.object(lab,'kub') as kub,mock.patch.object(lab,'job') as job:
+            with self.assertRaisesRegex(lab.LabError,'Inventory changed during'):
+                lab.verify_isolation(self.s)
+            self.assertEqual(kub.call_count,2)
+            self.assertEqual(job.call_args.kwargs['node'],p['spec']['nodeName'])
     def test_service_endpoint_convergence(self):
         service={'spec':{'selector':{'role':'gateway'}}}
         def pod(uid,ready=True):

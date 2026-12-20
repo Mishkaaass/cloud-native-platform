@@ -2,6 +2,7 @@
 """Local-only operator for the isolated Dispatch Kubernetes engineering lab."""
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -207,9 +208,14 @@ def service_endpoints(service,minimum=1,exact=None):
 def wait_endpoints(service,minimum=1,exact=None):
     wait(f'{service} EndpointSlices match ready selected Pods',lambda:service_endpoints(service,minimum,exact),120,2)
 
-def job(s,command,timeout=100,background=False):
+def job(s,command,timeout=100,background=False,node=None):
     name='drill-'+secrets.token_hex(5)
     data={'apiVersion':'batch/v1','kind':'Job','metadata':{'name':name,'namespace':NS,'labels':{'app.kubernetes.io/name':'dispatch-drill'}},'spec':{'backoffLimit':0,'activeDeadlineSeconds':timeout,'ttlSecondsAfterFinished':600,'template':{'metadata':{'labels':{'role':'probe','app.kubernetes.io/name':'dispatch-drill'}},'spec':{'serviceAccountName':'lab-probe','automountServiceAccountToken':False,'restartPolicy':'Never','securityContext':{'runAsNonRoot':True,'runAsUser':10001,'runAsGroup':10001,'seccompProfile':{'type':'RuntimeDefault'}},'containers':[{'name':'probe','image':image(s,'v1'),'imagePullPolicy':'Never','args':command,'securityContext':{'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'capabilities':{'drop':['ALL']}},'resources':{'requests':{'cpu':'100m','memory':'24Mi'},'limits':{'cpu':'500m','memory':'64Mi'}}}]}}}}
+    if node is not None:
+        if not re.fullmatch(r'k3d-'+re.escape(s['cluster'])+r'-(?:server|agent)-[0-9]+',node):raise LabError('Probe node is outside the owned cluster')
+        hostname=obj('get','node',node,s=s)['metadata']['labels']['kubernetes.io/hostname']
+        if hostname!=node:raise LabError('Unexpected node hostname label')
+        data['spec']['template']['spec']['nodeSelector']={'kubernetes.io/hostname':hostname}
     apply(data,s=s)
     return name if background else finish_job(name,timeout)
 
@@ -225,10 +231,42 @@ def sample(s,count=40):
     wait_endpoints('gateway',minimum=2)
     return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)],120))
 
+def pod_ready(p):
+    return not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))
+
+def inventory_identity():
+    if not service_endpoints('inventory',exact=1):raise LabError('Inventory endpoints not converged')
+    svc=obj('get','service','inventory')
+    pods=[p for p in obj('get','pods','-l','app.kubernetes.io/name=dispatch,role=inventory')['items'] if pod_ready(p)]
+    if len(pods)!=1:raise LabError('Expected one ready inventory Pod')
+    pod=pods[0]
+    service_ip=svc['spec']['clusterIP'];pod_ip=pod['status']['podIP']
+    if ipaddress.ip_address(service_ip) not in ipaddress.ip_network('10.43.0.0/16') or ipaddress.ip_address(pod_ip) not in ipaddress.ip_network('10.42.0.0/16'):
+        raise LabError('Inventory addresses outside the local K3s lab CIDRs')
+    return (svc['metadata']['uid'],pod['metadata']['uid'],service_ip,pod_ip)
+
+def verify_isolation(s):
+    # Use an existing real gateway Pod as the authorized network control.
+    # No labels, credentials, permissions, Services or NetworkPolicies are modified.
+    identity=inventory_identity()
+    service_ip,pod_ip=identity[2:]
+    gateways={}
+    for p in obj('get','pods','-l','app.kubernetes.io/name=dispatch,role=gateway,track=stable')['items']:
+        if pod_ready(p):gateways.setdefault(p['spec']['nodeName'],p['metadata']['name'])
+    if not gateways:raise LabError('No ready gateway control')
+    for node,gateway in sorted(gateways.items()):
+        if inventory_identity()!=identity:raise LabError('Inventory changed before isolation test')
+        print('Testing authorized and restricted paths on node:',node,flush=True)
+        kub('exec',gateway,'--','/platform','network-control',service_ip,pod_ip,timeout=90)
+        job(s,['network-check',service_ip,pod_ip],150,node=node)
+        kub('exec',gateway,'--','/platform','network-control',service_ip,pod_ip,timeout=90)
+        if inventory_identity()!=identity:raise LabError('Inventory changed during isolation test')
+        print('PASS: same-node control before/after confirms live inventory and denied probe TCP',flush=True)
+
 def check():
     s=scope();wait('stable deployment',lambda:ready('gateway-stable')>=2,180)
     wait_endpoints('inventory',exact=1);wait_endpoints('gateway',minimum=2)
-    job(s,['network-check'],150)
+    verify_isolation(s)
     report=sample(s);print('PASS: authenticated catalog via gateway, direct inventory network access blocked, live Pod identities:',report)
 
 def recovery():

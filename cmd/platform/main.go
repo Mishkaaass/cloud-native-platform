@@ -246,6 +246,10 @@ func request(c *http.Client, target string) (int, []byte, error) {
 // waitForOK is a bounded positive readiness check, not an acceptance retry.
 // Three successive real HTTP 200 responses are required before sampling.
 func waitForOK(c *http.Client, target string, timeout, interval time.Duration) error {
+	return waitForStatus(c, target, http.StatusOK, timeout, interval)
+}
+
+func waitForStatus(c *http.Client, target string, expected int, timeout, interval time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	streak := 0
@@ -259,7 +263,7 @@ func waitForOK(c *http.Client, target string, timeout, interval time.Duration) e
 		if err == nil {
 			_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 			resp.Body.Close()
-			if err == nil && resp.StatusCode != http.StatusOK {
+			if err == nil && resp.StatusCode != expected {
 				err = fmt.Errorf("HTTP %d", resp.StatusCode)
 			}
 		}
@@ -285,23 +289,6 @@ func awaitHTTP(target string) error {
 		return errors.New("invalid readiness target")
 	}
 	return waitForOK(client(), target, 60*time.Second, time.Second)
-}
-
-// Both allowed and forbidden connections originate from the same restricted Pod.
-// A denied connection is never retried or treated as a successful HTTP request.
-func networkCheck() error {
-	const allowed = "http://gateway:8080/api/catalog"
-	if err := awaitHTTP(allowed); err != nil {
-		return fmt.Errorf("allowed catalog before denial: %w", err)
-	}
-	if err := probe("http://inventory:8080/internal/catalog", "timeout"); err != nil {
-		return err
-	}
-	if err := probe(allowed, "200"); err != nil {
-		return fmt.Errorf("allowed catalog after denial: %w", err)
-	}
-	fmt.Println("PASS: allowed catalog and denied inventory verified from the same Pod")
-	return nil
 }
 
 func sample(target string, count int) error {
@@ -428,11 +415,11 @@ func main() {
 		} else if err = awaitHTTP(args[1]); err == nil {
 			fmt.Println("PASS: three consecutive HTTP 200 readiness responses")
 		}
-	case "network-check":
-		if len(args) != 1 {
-			err = errors.New("network-check takes no arguments")
+	case "network-control", "network-check":
+		if len(args) != 3 {
+			err = errors.New("network-control|network-check SERVICE_IP POD_IP")
 		} else {
-			err = networkCheck()
+			err = verifyNetworkPath(args[0], args[1], args[2])
 		}
 	case "probe":
 		if len(args) != 3 {
