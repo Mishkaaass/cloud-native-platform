@@ -16,7 +16,7 @@ One request. Two services. Real Pods, network boundaries, autoscaling and recove
 
 </div>
 
-> **Hosted Kubernetes acceptance verified** in [run 50682708866](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50682708866), including real CPU-driven scaling, isolation on both nodes, canary promotion and atomic rollback. Full post-merge GitOps, browser evidence and local reference review remain release gates. This is an engineering lab, not a production-certified service. No AWS resources have been provisioned.
+> **Verified engineering lab.** Real Kubernetes, HPA, canary, recovery and rollback passed in [run 50682708866](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50682708866). Exact-commit GitOps and self-healing passed on [main run 50684074303](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684074303). Real desktop/mobile browser acceptance and full Helm acceptance passed in [run 50684388158](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684388158). These are historical verified revisions; see the [release gates](docs/RELEASE.md) for the current source. No AWS resources have been provisioned.
 
 ## Why this project exists
 
@@ -24,7 +24,20 @@ A container running successfully is only the beginning. A platform engineer must
 
 Dispatch is a deliberately small, real delivery-quote application. The browser sends a request to a gateway, which retrieves a synthetic catalog from an internal authenticated inventory service and computes a quote. Releases v1 and v2 produce different shipping prices. The `broken` release deliberately fails readiness. No simulated orchestration, payments, accounts, customer records, or fictional metrics are used. The workload is stateless; it does not pretend to persist orders.
 
-The live interface displays the selected product, quantity, actual serving Pod identity, release and calculated quote. The browser acceptance checks actual quotes from each release, invalid input and recovery on desktop/mobile viewports. Screenshots are collected only after successful real browser requests; no fabricated previews.
+The live interface displays the selected product, quantity, actual serving Pod identity, release and calculated quote. The browser acceptance checks actual quotes from each release, invalid input and recovery on desktop/mobile viewports.
+
+### Verified browser experience
+
+| Scenario | Real API total | Observed result |
+| --- | ---: | --- |
+| Stable v1, desktop | $165.00 | Two headphones, $7 shipping |
+| Canary v2, desktop | $158.00 | Same items, free shipping |
+| Canary v2, mobile (390px) | $158.00 | Same real quote, no horizontal overflow |
+| Invalid quantity 11 | HTTP 400 | Stale totals cleared; valid quote recovered |
+
+[Recorded browser evidence (JSON)](docs/evidence/browser-acceptance-50684388158.json) · [Original screenshots and evidence artifact](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684388158/artifacts/17389129665)
+
+The original GitHub Actions archive has limited retention. The checked-in receipt permanently records the actual Pod identities, results and original PNG SHA-256 values; it is not a simulated screenshot or a fresh current-source result.
 
 ## Quick start
 
@@ -221,6 +234,17 @@ python3 -m venv .lab/browser-venv
 
 Use `--linux-sudo` on the last command only if the lab was started with that option. The review deploys the existing canary image, opens real loopback port-forwards to the stable and canary Services, verifies the $165 and $158 quote totals and a rejected quantity of 11, then restores the baseline and HPA. The tool never changes your default Kubernetes context. Browser artifacts contain only synthetic quote data, actual Pod names and desktop/mobile screenshots in `.lab/browser-evidence/`; no Kubernetes credentials. Browser testing dependencies are not included in runtime images. CI uploads evidence only when the browser and full Helm acceptance pass.
 
+### Independent reference-machine review
+
+For a clean Linux x86-64 clone with CPython 3.13/3.14, Docker and Google Chrome:
+
+```bash
+python3 scripts/review.py
+# If Docker needs sudo: python3 scripts/review.py --linux-sudo
+````
+
+Run exactly one of these commands, in a fresh clone of the current published main. It installs the reviewed local tools, runs the actual browser cases and complete runtime acceptance, verifies the evidence against the checkout and writes `.lab/reference-review.json` only after success. It deliberately retains the owned cluster so you can explore and does not publish anything or contact AWS. See [release gates and evidence](docs/RELEASE.md).
+
 **Evidence:** [validation record](docs/VALIDATION.md). No stable tag, container publication or green badge is claimed before the exact-source gates pass. K3s and the Argo CD bootstrap have their own upstream components; the application-image scan is not an exhaustive audit of every cluster/control-plane image.
 
 ## Security and operational boundaries
@@ -271,12 +295,12 @@ Start with a credential-free plan contract:
 
 ```bash
 python3 scripts/tools.py --terraform
-.lab/bin/terraform -chdir=infra/eks init -backend=false
+.lab/bin/terraform -chdir=infra/eks init -backend=false -lockfile=readonly
 .lab/bin/terraform -chdir=infra/eks validate
 .lab/bin/terraform -chdir=infra/eks test
 ```
 
-Do not apply the example account configuration. Read [AWS deployment track](docs/AWS.md) for the required private access path, cost approval, registry publishing, metrics API, secret provisioning, Helm/Argo migration and teardown review. The first provider lock generated by `init` must be reviewed and committed before a real apply. The mock plan is not proof of a functioning AWS cluster.
+Do not apply the example account configuration. Read [AWS deployment track](docs/AWS.md) for the required private access path, cost approval, registry publishing, metrics API, secret provisioning, Helm/Argo migration and teardown review. The reviewed HashiCorp-signed AWS 6.75.0 provider lock is committed. CI installs it in read-only lock mode; intentional dependency updates require review. The mock plan is not proof of a functioning AWS cluster.
 
 ---
 
