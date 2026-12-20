@@ -1,0 +1,62 @@
+{
+  "source_commit": "990e35f72ee10927f43833a2a79d2cb41fc5e2d4",
+  "source_digest": "96d0b01f2e83dd389920424093e8753d5c424c277407b9bd0653ef5684c5ca18",
+  "cases": [
+    {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "quote": {
+        "sku": "headphones",
+        "quantity": 2,
+        "subtotal_cents": 15800,
+        "shipping_cents": 700,
+        "total_cents": 16500,
+        "release": "v1",
+        "pod": "gateway-stable-59d4ffbd6b-hsbcx"
+      },
+      "invalid_http": 400,
+      "screenshot": "v1-1440.png",
+      "screenshot_sha256": "ea90dd526e6a017d5060a4ff8e20ae1b230ba91cc61c6e92985d26a9fb86b846"
+    },
+    {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "quote": {
+        "sku": "headphones",
+        "quantity": 2,
+        "subtotal_cents": 15800,
+        "shipping_cents": 0,
+        "total_cents": 15800,
+        "release": "v2",
+        "pod": "gateway-canary-768447cd7d-wqwkv"
+      },
+      "invalid_http": 400,
+      "screenshot": "v2-1440.png",
+      "screenshot_sha256": "6310771d8aa917a3eed855e40e4376764f02c50acb42eef7840ecd5247f538e8"
+    },
+    {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "quote": {
+        "sku": "headphones",
+        "quantity": 2,
+        "subtotal_cents": 15800,
+        "shipping_cents": 0,
+        "total_cents": 15800,
+        "release": "v2",
+        "pod": "gateway-canary-768447cd7d-wqwkv"
+      },
+      "invalid_http": 400,
+      "screenshot": "v2-390.png",
+      "screenshot_sha256": "a43c47f35de68931097b5bd0a3946fdafeb2e0340680cd7cd99c2a6335534908"
+    }
+  ],
+  "browser_version": "159.0.8154.58",
+  "restored_baseline": true
+}
