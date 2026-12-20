@@ -20,12 +20,35 @@ resource "aws_cloudwatch_log_group" "eks" {
   retention_in_days = 14
 }
 
+# EKS already encrypts API data by default on Kubernetes >= 1.28.
+# Choose a dedicated customer-managed key for explicit lifecycle and audit control.
+# The default KMS key policy delegates access to this account's IAM policies.
+resource "aws_kms_key" "eks" {
+  description              = "Kubernetes API envelope encryption for ${var.cluster_name}"
+  customer_master_key_spec = "SYMMETRIC_DEFAULT"
+  key_usage                = "ENCRYPT_DECRYPT"
+  enable_key_rotation      = true
+  deletion_window_in_days  = 30
+}
+
+resource "aws_kms_alias" "eks" {
+  name          = "alias/${var.cluster_name}-api"
+  target_key_id = aws_kms_key.eks.key_id
+}
+
 resource "aws_eks_cluster" "lab" {
   name                          = var.cluster_name
   version                       = "1.37"
   role_arn                      = aws_iam_role.cluster.arn
   bootstrap_self_managed_addons = false
   enabled_cluster_log_types     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+  encryption_config {
+    # Terraform's provider schema retains the backwards-compatible secrets value.
+    resources = ["secrets"]
+    provider {
+      key_arn = aws_kms_key.eks.arn
+    }
+  }
   access_config {
     authentication_mode                         = "API"
     bootstrap_cluster_creator_admin_permissions = false
