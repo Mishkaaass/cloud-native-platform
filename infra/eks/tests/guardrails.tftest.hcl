@@ -10,6 +10,14 @@ run "private_cluster_plan" {
     error_message = "The Kubernetes API must be private."
   }
   assert {
+    condition     = length(aws_eks_cluster.lab.encryption_config) == 1 && contains(aws_eks_cluster.lab.encryption_config[0].resources, "secrets")
+    error_message = "The EKS customer-managed encryption configuration is mandatory."
+  }
+  assert {
+    condition     = aws_kms_key.eks.enable_key_rotation && aws_kms_key.eks.deletion_window_in_days == 30 && aws_kms_key.eks.customer_master_key_spec == "SYMMETRIC_DEFAULT" && aws_kms_key.eks.key_usage == "ENCRYPT_DECRYPT"
+    error_message = "Use a rotating symmetric KMS key with a 30-day deletion window."
+  }
+  assert {
     condition     = !aws_eks_cluster.lab.access_config[0].bootstrap_cluster_creator_admin_permissions
     error_message = "Only explicitly declared operator access is allowed."
   }

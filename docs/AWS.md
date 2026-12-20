@@ -6,6 +6,7 @@ This directory is a **Terraform candidate**. No AWS apply, real AWS plan, node s
 
 - A commercial-region VPC with two AZs, private node subnets, public NAT routing subnets and one NAT gateway (cost-saving single point of failure).
 - Private EKS 1.37 API, no implicit creator admin, explicit pre-existing operator IAM role, all control-plane log categories, managed two-node AL2023 x86_64 group and IMDSv2-required encrypted node disks.
+- Dedicated symmetric customer-managed KMS key with automatic rotation and a 30-day deletion window. EKS already encrypts Kubernetes API data by default from Kubernetes 1.28; the explicit key adds customer lifecycle control and auditability. The provider's legacy `resources = ["secrets"]` setting does not limit the encryption scope of newer EKS versions. The default account KMS key policy enables IAM delegation; grant the approved provisioning role the required narrowly scoped KMS permissions (including key creation, management, DescribeKey and CreateGrant for the cluster), not arbitrary application access. Never disable or schedule deletion of an active cluster key.
 - Separate control-plane and EC2 node IAM roles. An OIDC provider and IRSA role bind VPC CNI permissions to the exact `kube-system/aws-node` service account. VPC CNI add-on enables network policy enforcement. CoreDNS and kube-proxy are AWS-compatible selected add-ons; inspect the resolved versions in the plan.
 - Private ECR repository with immutable tags and scanning on push. The workload roles have no AWS API credentials. The application currently uses a Kubernetes Secret; Secrets Manager/CSI or a reviewed external secret controller is a future cloud hardening track, not an implemented feature.
 
@@ -24,7 +25,7 @@ Review `.terraform.lock.hcl`, inspect the plan test assertions, and run a blocki
 
 ## Paid pilot decision
 
-EKS control plane, EC2, EBS, NAT gateway (hourly and data charges), public IPv4/EIP, CloudWatch logs, ECR storage and network transfer can all incur charges. A NAT gateway is not free even if no traffic is flowing. Review [AWS EKS pricing](https://aws.amazon.com/eks/pricing/), [VPC pricing](https://aws.amazon.com/vpc/pricing/) and your actual region, quotas and budget before creating anything. Establish an approved budget, owner, expiry and cleanup plan; do not assume a free tier applies.
+Customer-managed KMS key storage and requests, EKS control plane, EC2, EBS, NAT gateway (hourly and data charges), public IPv4/EIP, CloudWatch logs, ECR storage and network transfer can all incur charges. A NAT gateway is not free even if no traffic is flowing. Review [AWS EKS pricing](https://aws.amazon.com/eks/pricing/), [VPC pricing](https://aws.amazon.com/vpc/pricing/) and your actual region, quotas and budget before creating anything. Establish an approved budget, owner, expiry and cleanup plan; do not assume a free tier applies.
 
 An existing IAM provisioning principal needs the exact permissions required by the resources in the reviewed plan, including creating EKS/IAM/VPC/ECR resources and passing the specified roles. Do not use root or publish AWS credentials. Prepare an existing, authorized private-network administration path (for example, a VPN or approved VPC-connected runner). The private endpoint cannot be used directly from an ordinary laptop internet connection. The infrastructure does not create this access path or a public bastion.
 
@@ -55,6 +56,7 @@ Private access provisioning, multi-AZ NAT resilience, centralized state locking/
 
 ## Official references
 
+- [EKS API data envelope encryption](https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html)
 - [AWS VPC CNI and versions](https://docs.aws.amazon.com/eks/latest/userguide/managing-vpc-cni.html)
 - [EKS NetworkPolicy configuration](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html)
 - [EKS VPC CNI IAM best practices](https://docs.aws.amazon.com/eks/latest/best-practices/vpc-cni.html)

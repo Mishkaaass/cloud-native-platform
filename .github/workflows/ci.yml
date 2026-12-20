@@ -52,10 +52,14 @@ jobs:
           persist-credentials: false
       - run: bash scripts/setup-trivy.sh
       - run: trivy fs --scanners secret --skip-dirs .git --exit-code 1 .
-      - run: |
-          trivy config --severity HIGH,CRITICAL --exit-code 1 infra/eks
-          trivy config --severity HIGH,CRITICAL --exit-code 1 charts/platform
-          trivy config --severity HIGH,CRITICAL --exit-code 1 Dockerfile
+      - name: Terraform configuration security
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 infra/eks
+      - name: Helm configuration security
+        if: success() || failure()
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 charts/platform
+      - name: Dockerfile configuration security
+        if: success() || failure()
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 Dockerfile
   runtime:
     name: Real Kubernetes acceptance
     runs-on: ubuntu-latest

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -118,5 +119,34 @@ func TestLoadBounds(t *testing.T) {
 	}
 	if load("http://gateway:8080/api/work", 301, 1) == nil {
 		t.Fatal("unbounded duration")
+	}
+}
+
+func TestPositiveReadinessRequiresConsecutiveSuccess(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1, 4:
+			w.WriteHeader(503)
+		default:
+			w.WriteHeader(200)
+		}
+	}))
+	defer s.Close()
+	if err := waitForOK(s.Client(), s.URL, 2*time.Second, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 7 {
+		t.Fatalf("expected exactly seven calls, got %d", calls.Load())
+	}
+}
+
+func TestPositiveReadinessFailsClosed(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+	}))
+	defer s.Close()
+	if err := waitForOK(s.Client(), s.URL, 80*time.Millisecond, 5*time.Millisecond); err == nil {
+		t.Fatal("persistent non-200 status must fail readiness")
 	}
 }

@@ -2,6 +2,7 @@
 """Local-only operator for the isolated Dispatch Kubernetes engineering lab."""
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -178,13 +179,43 @@ def up(args):
     if args.mode=='helm':upgrade(s)
     else:argo_install(s)
     wait('at least two ready stable Pods',lambda:ready('gateway-stable')>=2,240)
+    wait_endpoints('inventory',exact=1);wait_endpoints('gateway',minimum=2)
+    job(s,['await-http','http://gateway:8080/api/catalog'],90)
     kub('get','pods,svc,hpa,networkpolicy','-o','wide');print('\nPASS: local cluster deployed. Run check, then open. AWS was not contacted.')
 
 def ready(name):return obj('get','deployment',name).get('status',{}).get('readyReplicas',0)
 
-def job(s,command,timeout=100,background=False):
+def service_endpoints(service,minimum=1,exact=None):
+    """Require all ready Service endpoints to match the currently ready selected Pods."""
+    spec=obj('get','service',service)['spec']
+    selector=spec.get('selector',{})
+    if not selector:return False
+    labels=','.join(f'{key}={value}' for key,value in sorted(selector.items()))
+    pods=obj('get','pods','-l',labels)['items']
+    expected={p['metadata']['uid'] for p in pods if not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))}
+    slices=obj('get','endpointslices','-l','kubernetes.io/service-name='+service)['items']
+    actual=set()
+    for sl in slices:
+        for e in sl.get('endpoints',[]):
+            conditions=e.get('conditions',{})
+            if conditions.get('ready') is not True or conditions.get('terminating') is True:continue
+            ref=e.get('targetRef',{})
+            if ref.get('kind')!='Pod' or not ref.get('uid') or not any(x.get('name')=='http' and x.get('port')==8080 and x.get('protocol','TCP')=='TCP' for x in sl.get('ports',[])):
+                return False
+            actual.add(ref['uid'])
+    return len(expected)>=minimum and (exact is None or len(expected)==exact) and actual==expected
+
+def wait_endpoints(service,minimum=1,exact=None):
+    wait(f'{service} EndpointSlices match ready selected Pods',lambda:service_endpoints(service,minimum,exact),120,2)
+
+def job(s,command,timeout=100,background=False,node=None):
     name='drill-'+secrets.token_hex(5)
     data={'apiVersion':'batch/v1','kind':'Job','metadata':{'name':name,'namespace':NS,'labels':{'app.kubernetes.io/name':'dispatch-drill'}},'spec':{'backoffLimit':0,'activeDeadlineSeconds':timeout,'ttlSecondsAfterFinished':600,'template':{'metadata':{'labels':{'role':'probe','app.kubernetes.io/name':'dispatch-drill'}},'spec':{'serviceAccountName':'lab-probe','automountServiceAccountToken':False,'restartPolicy':'Never','securityContext':{'runAsNonRoot':True,'runAsUser':10001,'runAsGroup':10001,'seccompProfile':{'type':'RuntimeDefault'}},'containers':[{'name':'probe','image':image(s,'v1'),'imagePullPolicy':'Never','args':command,'securityContext':{'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'capabilities':{'drop':['ALL']}},'resources':{'requests':{'cpu':'100m','memory':'24Mi'},'limits':{'cpu':'500m','memory':'64Mi'}}}]}}}}
+    if node is not None:
+        if not re.fullmatch(r'k3d-'+re.escape(s['cluster'])+r'-(?:server|agent)-[0-9]+',node):raise LabError('Probe node is outside the owned cluster')
+        hostname=obj('get','node',node,s=s)['metadata']['labels']['kubernetes.io/hostname']
+        if hostname!=node:raise LabError('Unexpected node hostname label')
+        data['spec']['template']['spec']['nodeSelector']={'kubernetes.io/hostname':hostname}
     apply(data,s=s)
     return name if background else finish_job(name,timeout)
 
@@ -196,19 +227,54 @@ def finish_job(name,timeout):
     if result!='done':raise LabError(f'Job {name} failed')
     return logs
 
-def sample(s,count=40):return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)]))
+def sample(s,count=40):
+    wait_endpoints('gateway',minimum=2)
+    return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)],120))
+
+def pod_ready(p):
+    return not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))
+
+def inventory_identity():
+    if not service_endpoints('inventory',exact=1):raise LabError('Inventory endpoints not converged')
+    svc=obj('get','service','inventory')
+    pods=[p for p in obj('get','pods','-l','app.kubernetes.io/name=dispatch,role=inventory')['items'] if pod_ready(p)]
+    if len(pods)!=1:raise LabError('Expected one ready inventory Pod')
+    pod=pods[0]
+    service_ip=svc['spec']['clusterIP'];pod_ip=pod['status']['podIP']
+    if ipaddress.ip_address(service_ip) not in ipaddress.ip_network('10.43.0.0/16') or ipaddress.ip_address(pod_ip) not in ipaddress.ip_network('10.42.0.0/16'):
+        raise LabError('Inventory addresses outside the local K3s lab CIDRs')
+    return (svc['metadata']['uid'],pod['metadata']['uid'],service_ip,pod_ip)
+
+def verify_isolation(s):
+    # Use an existing real gateway Pod as the authorized network control.
+    # No labels, credentials, permissions, Services or NetworkPolicies are modified.
+    identity=inventory_identity()
+    service_ip,pod_ip=identity[2:]
+    gateways={}
+    for p in obj('get','pods','-l','app.kubernetes.io/name=dispatch,role=gateway,track=stable')['items']:
+        if pod_ready(p):gateways.setdefault(p['spec']['nodeName'],p['metadata']['name'])
+    if not gateways:raise LabError('No ready gateway control')
+    for node,gateway in sorted(gateways.items()):
+        if inventory_identity()!=identity:raise LabError('Inventory changed before isolation test')
+        print('Testing authorized and restricted paths on node:',node,flush=True)
+        kub('exec',gateway,'--','/platform','network-control',service_ip,pod_ip,timeout=90)
+        job(s,['network-check',service_ip,pod_ip],150,node=node)
+        kub('exec',gateway,'--','/platform','network-control',service_ip,pod_ip,timeout=90)
+        if inventory_identity()!=identity:raise LabError('Inventory changed during isolation test')
+        print('PASS: same-node control before/after confirms live inventory and denied probe TCP',flush=True)
 
 def check():
     s=scope();wait('stable deployment',lambda:ready('gateway-stable')>=2,180)
-    job(s,['probe','http://gateway:8080/api/catalog','200'])
-    job(s,['probe','http://inventory:8080/internal/catalog','timeout'])
+    wait_endpoints('inventory',exact=1);wait_endpoints('gateway',minimum=2)
+    verify_isolation(s)
     report=sample(s);print('PASS: authenticated catalog via gateway, direct inventory network access blocked, live Pod identities:',report)
 
 def recovery():
     s=scope();check();pods=obj('get','pods','-l','role=gateway,track=stable')['items'];victim=next(p for p in pods if p.get('status',{}).get('phase')=='Running');uid=victim['metadata']['uid']
     kub('delete','pod',victim['metadata']['name'],'--wait=false')
     wait('replacement ready with new UID',lambda:ready('gateway-stable')>=2 and uid not in [x['metadata']['uid'] for x in obj('get','pods','-l','role=gateway,track=stable')['items']],180)
-    job(s,['probe','http://gateway:8080/api/catalog','200']);print('PASS: Deployment replaced the deleted Pod and gateway recovered')
+    wait_endpoints('gateway',minimum=2)
+    job(s,['await-http','http://gateway:8080/api/catalog'],90);print('PASS: Deployment replaced the deleted Pod and gateway recovered')
 
 def scale():
     s=scope()
@@ -232,12 +298,14 @@ def canary():
     try:
         upgrade(s,'v1',True,False)
         wait('two stable and one candidate ready',lambda:ready('gateway-stable')==2 and ready('gateway-canary')==1,150)
+        wait_endpoints('gateway',minimum=3,exact=3)
         report=sample(s,90)
         if set(report['releases'])!={'v1','v2'}:raise LabError('Both actual versions must receive Service traffic')
         print('PASS: measured approximate canary distribution (not fixed weights)',report)
         upgrade(s,'v2',False,False)
         kub('rollout','status','deployment/gateway-stable','--timeout=120s',timeout=150)
         wait('all stable replicas v2',lambda:ready('gateway-stable')==2,120)
+        wait_endpoints('gateway',minimum=2,exact=2)
         if set(sample(s)['releases'])!={'v2'}:raise LabError('Promotion not complete')
         print('PASS: promoted real v2 pricing release')
     finally:scope();upgrade(s)
@@ -275,18 +343,20 @@ def rollback():
         if not any(x.get('status')=='failed' for x in history) or history[-1].get('status')!='deployed':raise LabError('Expected failed revision and successful Helm rollback')
         wait('healthy restored replica count',lambda:ready('gateway-stable')==2,180)
         if set(sample(s,60)['releases'])!={'v1'}:raise LabError('Traffic did not return to v1')
-        job(s,['probe','http://gateway:8080/api/catalog','200']);print('PASS: real readiness failure, Helm atomic rollback and restored traffic')
+        job(s,['await-http','http://gateway:8080/api/catalog'],90);print('PASS: real readiness failure, Helm atomic rollback and restored traffic')
     finally:scope();upgrade(s)
 
 def gitops_drill():
     s=scope()
     if s['mode']!='gitops':raise LabError('Use up --mode gitops on a clean published checkout')
-    kub('patch','service','gateway','--type=merge','-p',json.dumps({'spec':{'selector':{'role':'deliberate-drift'}}}))
+    check()
+    patched=json.loads(kub('patch','service','gateway','--type=merge','-p',json.dumps({'spec':{'selector':{'role':'deliberate-drift'}}}),'-o','json',capture=True).stdout)
+    if patched['spec']['selector'].get('role')!='deliberate-drift':raise LabError('Drift was not accepted by API')
     wait('Argo restores Service selector',lambda:obj('get','service','gateway')['spec']['selector'].get('role')=='gateway',180,2)
     check();print('PASS: Argo CD self-healed real live-state drift')
 
 def status():
-    s=scope();kub('get','nodes','-o','wide');kub('get','pods,svc,hpa,networkpolicy','-o','wide');kub('get','events','--sort-by=.lastTimestamp');print('Mode:',s['mode'])
+    s=scope();kub('get','nodes','-o','wide');kub('get','pods,svc,hpa,networkpolicy,endpointslices','-o','wide');kub('get','pods','-o','wide',namespace='kube-system');kub('get','events','--sort-by=.lastTimestamp');kub('logs','-l','app.kubernetes.io/name=dispatch','--prefix=true','--tail=20',check=False);print('Mode:',s['mode'])
 
 def down(yes):
     if not yes:raise LabError('down deletes only this isolated lab; add --yes to authorize')
