@@ -35,6 +35,17 @@ class OperatorTests(unittest.TestCase):
         self.assertTrue(name.startswith('drill-'));self.assertFalse(pod['automountServiceAccountToken']);self.assertNotIn('env',c)
         self.assertEqual(c['imagePullPolicy'],'Never');self.assertEqual(c['securityContext']['capabilities']['drop'],['ALL'])
         self.assertEqual(job['spec']['backoffLimit'],0);self.assertEqual(job['spec']['activeDeadlineSeconds'],100)
+    def test_service_endpoint_convergence(self):
+        service={'spec':{'selector':{'role':'gateway'}}}
+        def pod(uid,ready=True):
+            return {'metadata':{'uid':uid},'status':{'phase':'Running','conditions':[{'type':'Ready','status':'True' if ready else 'False'}]}}
+        def endpoint(uid,ready=True):
+            return {'targetRef':{'kind':'Pod','uid':uid},'conditions':{'ready':ready}}
+        pods={'items':[pod('one'),pod('two'),pod('pending',False)]}
+        for entries,want in [([endpoint('one')],False),([endpoint('one'),endpoint('old')],False),([endpoint('one'),endpoint('two',False)],False),([endpoint('one'),endpoint('two'),endpoint('pending',False)],True)]:
+            slices={'items':[{'ports':[{'name':'http','port':8080,'protocol':'TCP'}],'endpoints':entries}]}
+            with mock.patch.object(lab,'obj',side_effect=[service,pods,slices]):
+                self.assertEqual(lab.service_endpoints('gateway',minimum=2,exact=2),want)
     def test_cloud_guardrails_are_explicit(self):
         text=(ROOT/'infra/eks/cluster.tf').read_text()
         self.assertRegex(text,r'endpoint_public_access\s*= false')

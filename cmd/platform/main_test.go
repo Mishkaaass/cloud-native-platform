@@ -120,3 +120,33 @@ func TestLoadBounds(t *testing.T) {
 		t.Fatal("unbounded duration")
 	}
 }
+
+func TestPositiveReadinessRequiresConsecutiveSuccess(t *testing.T) {
+	calls := 0
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch calls {
+		case 1, 4:
+			w.WriteHeader(503)
+		default:
+			w.WriteHeader(200)
+		}
+	}))
+	defer s.Close()
+	if err := waitForOK(s.Client(), s.URL, 2*time.Second, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 7 {
+		t.Fatalf("expected exactly seven calls, got %d", calls)
+	}
+}
+
+func TestPositiveReadinessFailsClosed(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+	}))
+	defer s.Close()
+	if err := waitForOK(s.Client(), s.URL, 80*time.Millisecond, 5*time.Millisecond); err == nil {
+		t.Fatal("persistent non-200 status must fail readiness")
+	}
+}

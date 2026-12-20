@@ -178,9 +178,34 @@ def up(args):
     if args.mode=='helm':upgrade(s)
     else:argo_install(s)
     wait('at least two ready stable Pods',lambda:ready('gateway-stable')>=2,240)
+    wait_endpoints('inventory',exact=1);wait_endpoints('gateway',minimum=2)
+    job(s,['await-http','http://gateway:8080/api/catalog'],90)
     kub('get','pods,svc,hpa,networkpolicy','-o','wide');print('\nPASS: local cluster deployed. Run check, then open. AWS was not contacted.')
 
 def ready(name):return obj('get','deployment',name).get('status',{}).get('readyReplicas',0)
+
+def service_endpoints(service,minimum=1,exact=None):
+    """Require all ready Service endpoints to match the currently ready selected Pods."""
+    spec=obj('get','service',service)['spec']
+    selector=spec.get('selector',{})
+    if not selector:return False
+    labels=','.join(f'{key}={value}' for key,value in sorted(selector.items()))
+    pods=obj('get','pods','-l',labels)['items']
+    expected={p['metadata']['uid'] for p in pods if not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))}
+    slices=obj('get','endpointslices','-l','kubernetes.io/service-name='+service)['items']
+    actual=set()
+    for sl in slices:
+        for e in sl.get('endpoints',[]):
+            conditions=e.get('conditions',{})
+            if conditions.get('ready') is not True or conditions.get('terminating') is True:continue
+            ref=e.get('targetRef',{})
+            if ref.get('kind')!='Pod' or not ref.get('uid') or not any(x.get('name')=='http' and x.get('port')==8080 and x.get('protocol','TCP')=='TCP' for x in sl.get('ports',[])):
+                return False
+            actual.add(ref['uid'])
+    return len(expected)>=minimum and (exact is None or len(expected)==exact) and actual==expected
+
+def wait_endpoints(service,minimum=1,exact=None):
+    wait(f'{service} EndpointSlices match ready selected Pods',lambda:service_endpoints(service,minimum,exact),120,2)
 
 def job(s,command,timeout=100,background=False):
     name='drill-'+secrets.token_hex(5)
@@ -196,19 +221,22 @@ def finish_job(name,timeout):
     if result!='done':raise LabError(f'Job {name} failed')
     return logs
 
-def sample(s,count=40):return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)]))
+def sample(s,count=40):
+    wait_endpoints('gateway',minimum=2)
+    return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)],120))
 
 def check():
     s=scope();wait('stable deployment',lambda:ready('gateway-stable')>=2,180)
-    job(s,['probe','http://gateway:8080/api/catalog','200'])
-    job(s,['probe','http://inventory:8080/internal/catalog','timeout'])
+    wait_endpoints('inventory',exact=1);wait_endpoints('gateway',minimum=2)
+    job(s,['network-check'],150)
     report=sample(s);print('PASS: authenticated catalog via gateway, direct inventory network access blocked, live Pod identities:',report)
 
 def recovery():
     s=scope();check();pods=obj('get','pods','-l','role=gateway,track=stable')['items'];victim=next(p for p in pods if p.get('status',{}).get('phase')=='Running');uid=victim['metadata']['uid']
     kub('delete','pod',victim['metadata']['name'],'--wait=false')
     wait('replacement ready with new UID',lambda:ready('gateway-stable')>=2 and uid not in [x['metadata']['uid'] for x in obj('get','pods','-l','role=gateway,track=stable')['items']],180)
-    job(s,['probe','http://gateway:8080/api/catalog','200']);print('PASS: Deployment replaced the deleted Pod and gateway recovered')
+    wait_endpoints('gateway',minimum=2)
+    job(s,['await-http','http://gateway:8080/api/catalog'],90);print('PASS: Deployment replaced the deleted Pod and gateway recovered')
 
 def scale():
     s=scope()
@@ -232,12 +260,14 @@ def canary():
     try:
         upgrade(s,'v1',True,False)
         wait('two stable and one candidate ready',lambda:ready('gateway-stable')==2 and ready('gateway-canary')==1,150)
+        wait_endpoints('gateway',minimum=3,exact=3)
         report=sample(s,90)
         if set(report['releases'])!={'v1','v2'}:raise LabError('Both actual versions must receive Service traffic')
         print('PASS: measured approximate canary distribution (not fixed weights)',report)
         upgrade(s,'v2',False,False)
         kub('rollout','status','deployment/gateway-stable','--timeout=120s',timeout=150)
         wait('all stable replicas v2',lambda:ready('gateway-stable')==2,120)
+        wait_endpoints('gateway',minimum=2,exact=2)
         if set(sample(s)['releases'])!={'v2'}:raise LabError('Promotion not complete')
         print('PASS: promoted real v2 pricing release')
     finally:scope();upgrade(s)
@@ -275,18 +305,20 @@ def rollback():
         if not any(x.get('status')=='failed' for x in history) or history[-1].get('status')!='deployed':raise LabError('Expected failed revision and successful Helm rollback')
         wait('healthy restored replica count',lambda:ready('gateway-stable')==2,180)
         if set(sample(s,60)['releases'])!={'v1'}:raise LabError('Traffic did not return to v1')
-        job(s,['probe','http://gateway:8080/api/catalog','200']);print('PASS: real readiness failure, Helm atomic rollback and restored traffic')
+        job(s,['await-http','http://gateway:8080/api/catalog'],90);print('PASS: real readiness failure, Helm atomic rollback and restored traffic')
     finally:scope();upgrade(s)
 
 def gitops_drill():
     s=scope()
     if s['mode']!='gitops':raise LabError('Use up --mode gitops on a clean published checkout')
-    kub('patch','service','gateway','--type=merge','-p',json.dumps({'spec':{'selector':{'role':'deliberate-drift'}}}))
+    check()
+    patched=json.loads(kub('patch','service','gateway','--type=merge','-p',json.dumps({'spec':{'selector':{'role':'deliberate-drift'}}}),'-o','json',capture=True).stdout)
+    if patched['spec']['selector'].get('role')!='deliberate-drift':raise LabError('Drift was not accepted by API')
     wait('Argo restores Service selector',lambda:obj('get','service','gateway')['spec']['selector'].get('role')=='gateway',180,2)
     check();print('PASS: Argo CD self-healed real live-state drift')
 
 def status():
-    s=scope();kub('get','nodes','-o','wide');kub('get','pods,svc,hpa,networkpolicy','-o','wide');kub('get','events','--sort-by=.lastTimestamp');print('Mode:',s['mode'])
+    s=scope();kub('get','nodes','-o','wide');kub('get','pods,svc,hpa,networkpolicy,endpointslices','-o','wide');kub('get','pods','-n','kube-system','-o','wide');kub('get','events','--sort-by=.lastTimestamp');kub('logs','-l','app.kubernetes.io/name=dispatch','--prefix=true','--tail=20',check=False);print('Mode:',s['mode'])
 
 def down(yes):
     if not yes:raise LabError('down deletes only this isolated lab; add --yes to authorize')

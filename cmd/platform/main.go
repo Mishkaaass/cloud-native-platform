@@ -243,11 +243,75 @@ func request(c *http.Client, target string) (int, []byte, error) {
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	return resp.StatusCode, b, e
 }
+// waitForOK is a bounded positive readiness check, not an acceptance retry.
+// Three successive real HTTP 200 responses are required before sampling.
+func waitForOK(c *http.Client, target string, timeout, interval time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	streak := 0
+	var last error
+	for ctx.Err() == nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := c.Do(req)
+		if err == nil {
+			_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+			if err == nil && resp.StatusCode != http.StatusOK {
+				err = fmt.Errorf("HTTP %d", resp.StatusCode)
+			}
+		}
+		if err == nil {
+			streak++
+			if streak == 3 {
+				return nil
+			}
+		} else {
+			last = err
+			streak = 0
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(interval):
+		}
+	}
+	return fmt.Errorf("HTTP readiness did not converge (last error: %v; consecutive successes: %d): %w", last, streak, ctx.Err())
+}
+
+func awaitHTTP(target string) error {
+	if !internalURL(target) {
+		return errors.New("invalid readiness target")
+	}
+	return waitForOK(client(), target, 60*time.Second, time.Second)
+}
+
+// Both allowed and forbidden connections originate from the same restricted Pod.
+// A denied connection is never retried or treated as a successful HTTP request.
+func networkCheck() error {
+	const allowed = "http://gateway:8080/api/catalog"
+	if err := awaitHTTP(allowed); err != nil {
+		return fmt.Errorf("allowed catalog before denial: %w", err)
+	}
+	if err := probe("http://inventory:8080/internal/catalog", "timeout"); err != nil {
+		return err
+	}
+	if err := probe(allowed, "200"); err != nil {
+		return fmt.Errorf("allowed catalog after denial: %w", err)
+	}
+	fmt.Println("PASS: allowed catalog and denied inventory verified from the same Pod")
+	return nil
+}
+
 func sample(target string, count int) error {
 	if !internalURL(target) || count < 1 || count > 200 {
 		return errors.New("invalid sample target/count")
 	}
 	c := client()
+	if err := waitForOK(c, target, 60*time.Second, time.Second); err != nil {
+		return err
+	}
 	counts := map[string]int{}
 	pods := map[string]int{}
 	for i := 0; i < count; i++ {
@@ -357,6 +421,18 @@ func main() {
 			err = errors.New("sample URL COUNT")
 		} else {
 			err = sample(args[1], number(args[2]))
+		}
+	case "await-http":
+		if len(args) != 2 {
+			err = errors.New("await-http URL")
+		} else if err = awaitHTTP(args[1]); err == nil {
+			fmt.Println("PASS: three consecutive HTTP 200 readiness responses")
+		}
+	case "network-check":
+		if len(args) != 1 {
+			err = errors.New("network-check takes no arguments")
+		} else {
+			err = networkCheck()
 		}
 	case "probe":
 		if len(args) != 3 {
