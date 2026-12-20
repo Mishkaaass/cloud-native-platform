@@ -16,7 +16,7 @@ One request. Two services. Real Pods, network boundaries, autoscaling and recove
 
 </div>
 
-> **Foundation candidate, not a production-certified system.** The application and independent process tests have been exercised. Helm rendering, cluster acceptance, security scans, GitOps reconciliation and AWS mock-plan validation must still pass on the exact published commit. No AWS resources have been provisioned.
+> **Hosted Kubernetes acceptance verified** in [run 50682708866](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50682708866), including real CPU-driven scaling, isolation on both nodes, canary promotion and atomic rollback. Full post-merge GitOps, browser evidence and local reference review remain release gates. This is an engineering lab, not a production-certified service. No AWS resources have been provisioned.
 
 ## Why this project exists
 
@@ -24,7 +24,7 @@ A container running successfully is only the beginning. A platform engineer must
 
 Dispatch is a deliberately small, real delivery-quote application. The browser sends a request to a gateway, which retrieves a synthetic catalog from an internal authenticated inventory service and computes a quote. Releases v1 and v2 produce different shipping prices. The `broken` release deliberately fails readiness. No simulated orchestration, payments, accounts, customer records, or fictional metrics are used. The workload is stateless; it does not pretend to persist orders.
 
-The live interface displays the selected product, quantity, actual serving Pod identity, release and calculated quote. A browser screenshot will be added only after a real browser acceptance run.
+The live interface displays the selected product, quantity, actual serving Pod identity, release and calculated quote. The browser acceptance checks actual quotes from each release, invalid input and recovery on desktop/mobile viewports. Screenshots are collected only after successful real browser requests; no fabricated previews.
 
 ## Quick start
 
@@ -178,12 +178,25 @@ sequenceDiagram
 
 ## Verification
 
+### Measured hosted acceptance (2026-12-20)
+
+[Exact successful PR run](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50682708866), source `f9336e28abf5df0476463452eaf401c64e218937`. The run preceded the browser-extension candidate; these are its measured results, not a claim about later commits.
+
+| Experiment | Observed evidence |
+| --- | --- |
+| Real load and HPA | 14,342 successful HTTP work requests, 12 failed; desired and ready replicas grew above 2 and returned to 2 |
+| Canary | 63 of 90 responses from v1, 27 from v2; measured, not exact configured weights |
+| Promotion | 40 of 40 sampled responses from v2 |
+| Broken release | Observed readiness HTTP 503; 30 sampled responses stayed on v1 during failure; 60 on v1 after atomic rollback |
+| Isolation | Gateway without credentials received 401 at the exact Service and Pod IPs; restricted probes could not establish TCP to either, on both nodes; permitted catalog requests still returned 200 |
+| Source and infrastructure | Go vet/race (38.6% statement coverage); 15 Python tests; 2 Terraform mock plan tests; all secret, IaC and 3 application-image gates passed |
+
 The GitHub Actions workflow defines independent gates:
 
 - **Source and process tests:** Go vet, race detection, HTTP contract tests, independent real process tests and launcher safety tests.
 - **Helm and Terraform plan contracts:** Helm lint and template both configurations; initialize and validate the exact AWS provider version; run mock-provider Terraform plan assertions without credentials.
 - **Secrets and IaC security:** pinned Trivy scanner, secret scan and blocking HIGH/CRITICAL configuration scan.
-- **Real Kubernetes acceptance:** build and scan the three application images (all CRITICAL and fixable HIGH), start an isolated k3d cluster and execute the full workshop. No fake success or `continue-on-error` on acceptance.
+- **Real Kubernetes acceptance:** build and scan the three application images (all CRITICAL and fixable HIGH), start an isolated k3d cluster, verify actual browser requests and DOM responses from both releases, then execute the full workshop. No fake success or `continue-on-error` on acceptance.
 - **Argo CD GitOps reconciliation:** after publication to public main, a separate cluster reconciles the exact Git revision and self-heals actual drift.
 
 Local source verification:
@@ -195,6 +208,18 @@ python3 -m unittest discover -s tests -v
 ```
 
 The image build and the above tests have no third-party Go module dependencies. The test runner also starts real independent local processes and verifies different quote totals, authentication failures, upstream unavailability and readiness behavior. The Kubernetes and cloud gates are intentionally separate because passing process tests cannot prove cluster networking, autoscaling or AWS provisioning.
+
+### Browser review (optional on Linux x86-64)
+
+With an owned, running Helm lab, CPython 3.13/3.14 and Google Chrome installed:
+
+```bash
+python3 -m venv .lab/browser-venv
+.lab/browser-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-browser.txt
+.lab/browser-venv/bin/python scripts/verify-browser.py --system-chrome
+```
+
+Use `--linux-sudo` on the last command only if the lab was started with that option. The review deploys the existing canary image, opens real loopback port-forwards to the stable and canary Services, verifies the $165 and $158 quote totals and a rejected quantity of 11, then restores the baseline and HPA. The tool never changes your default Kubernetes context. Browser artifacts contain only synthetic quote data, actual Pod names and desktop/mobile screenshots in `.lab/browser-evidence/`; no Kubernetes credentials. Browser testing dependencies are not included in runtime images. CI uploads evidence only when the browser and full Helm acceptance pass.
 
 **Evidence:** [validation record](docs/VALIDATION.md). No stable tag, container publication or green badge is claimed before the exact-source gates pass. K3s and the Argo CD bootstrap have their own upstream components; the application-image scan is not an exhaustive audit of every cluster/control-plane image.
 
