@@ -24,7 +24,7 @@ jobs:
           cache: false
       - run: go vet ./... && go test -race -cover ./...
       - run: python3 -m unittest discover -s tests -v
-      - run: bash -n scripts/setup-trivy.sh
+      - run: bash -n scripts/setup-trivy.sh && python3 -m py_compile scripts/verify-browser.py
   iac:
     name: Helm and Terraform plan contracts
     runs-on: ubuntu-latest
@@ -42,6 +42,15 @@ jobs:
           .lab/bin/terraform -chdir=infra/eks init -backend=false -input=false
           .lab/bin/terraform -chdir=infra/eks validate
           .lab/bin/terraform -chdir=infra/eks test -no-color
+      - name: Record generated provider lock for review
+        run: cat infra/eks/.terraform.lock.hcl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: terraform-provider-lock-candidate
+          path: infra/eks/.terraform.lock.hcl
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
   security:
     name: Secrets and IaC security
     runs-on: ubuntu-latest
@@ -52,7 +61,12 @@ jobs:
           persist-credentials: false
       - run: bash scripts/setup-trivy.sh
       - run: trivy fs --scanners secret --skip-dirs .git --exit-code 1 .
+      - name: Test and source dependency security
+        run: |
+          trivy fs --scanners vuln --severity CRITICAL --exit-code 1 --skip-dirs .git .
+          trivy fs --scanners vuln --severity HIGH --ignore-unfixed --exit-code 1 --skip-dirs .git .
       - name: Terraform configuration security
+        if: success() || failure()
         run: trivy config --severity HIGH,CRITICAL --exit-code 1 infra/eks
       - name: Helm configuration security
         if: success() || failure()
@@ -70,8 +84,29 @@ jobs:
           persist-credentials: false
       - run: bash scripts/setup-trivy.sh
       - run: python3 scripts/tools.py
+      - name: Install hash-locked browser driver in isolated environment
+        run: |
+          command -v google-chrome
+          google-chrome --version
+          python3 -m venv .lab/browser-venv
+          .lab/browser-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-browser.txt
+          .lab/browser-venv/bin/python -m pip check
       - run: python3 scripts/lab.py up --scan
+      - name: Verify desktop and mobile quote flow against both real releases
+        run: .lab/browser-venv/bin/python scripts/verify-browser.py --system-chrome
       - run: python3 scripts/lab.py acceptance
+      - name: Publish verified browser evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dispatch-browser-acceptance
+          path: |
+            .lab/browser-evidence/run-*/browser-acceptance.json
+            .lab/browser-evidence/run-*/v1-1440.png
+            .lab/browser-evidence/run-*/v2-1440.png
+            .lab/browser-evidence/run-*/v2-390.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       - if: failure()
         run: python3 scripts/lab.py status || true
       - if: always()

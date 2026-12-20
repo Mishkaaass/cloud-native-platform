@@ -15,6 +15,8 @@
 
 Before running `check`, predict what happens if the internal service is reachable but the token is wrong. The source test demonstrates HTTP 401 on the inventory side and 503 at the gateway. The cluster test resolves the exact inventory Service and checks its real Pod IP too. A real gateway Pod on the same node must receive HTTP 401 without credentials before and after the restricted probe tests both addresses. The restricted probe must fail TCP establishment on every attempt (timeout or refusal), while its authorized catalog requests through the gateway work. A refusal by itself is not proof of isolation. Explain why 401 from the restricted probe would prove network reachability rather than NetworkPolicy enforcement.
 
+Optional browser experiment: run the hash-locked browser review from the README. Predict the shipping cost in v1 and v2, then compare the browser's rendered total to the actual JSON response and Pod identity. Explain why a port-forward proves one selected backend, not Service traffic distribution.
+
 Read `cmd/platform/main.go`, then `charts/platform/templates/network.yaml`. Draw Browser → gateway Pod → inventory Service → inventory Pod. Explain where the Secret is injected, why probes cannot read it and why an environment-injected secret requires restart to rotate. Never print the Secret value to prove it exists.
 
 ### 2. Recovery
