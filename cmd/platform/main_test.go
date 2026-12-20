@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -122,10 +123,9 @@ func TestLoadBounds(t *testing.T) {
 }
 
 func TestPositiveReadinessRequiresConsecutiveSuccess(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		switch calls {
+		switch calls.Add(1) {
 		case 1, 4:
 			w.WriteHeader(503)
 		default:
@@ -136,8 +136,8 @@ func TestPositiveReadinessRequiresConsecutiveSuccess(t *testing.T) {
 	if err := waitForOK(s.Client(), s.URL, 2*time.Second, time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 7 {
-		t.Fatalf("expected exactly seven calls, got %d", calls)
+	if calls.Load() != 7 {
+		t.Fatalf("expected exactly seven calls, got %d", calls.Load())
 	}
 }
 

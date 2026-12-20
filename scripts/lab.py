@@ -318,7 +318,7 @@ def gitops_drill():
     check();print('PASS: Argo CD self-healed real live-state drift')
 
 def status():
-    s=scope();kub('get','nodes','-o','wide');kub('get','pods,svc,hpa,networkpolicy,endpointslices','-o','wide');kub('get','pods','-n','kube-system','-o','wide');kub('get','events','--sort-by=.lastTimestamp');kub('logs','-l','app.kubernetes.io/name=dispatch','--prefix=true','--tail=20',check=False);print('Mode:',s['mode'])
+    s=scope();kub('get','nodes','-o','wide');kub('get','pods,svc,hpa,networkpolicy,endpointslices','-o','wide');kub('get','pods','-o','wide',namespace='kube-system');kub('get','events','--sort-by=.lastTimestamp');kub('logs','-l','app.kubernetes.io/name=dispatch','--prefix=true','--tail=20',check=False);print('Mode:',s['mode'])
 
 def down(yes):
     if not yes:raise LabError('down deletes only this isolated lab; add --yes to authorize')
