@@ -52,6 +52,39 @@ class ExternalSecretsTests(unittest.TestCase):
         info={"State":{"Running":True},"NetworkSettings":{"Networks":{ext.network(s):{"IPAddress":"192.168.16.4"}},"Ports":{"8200/tcp":[{"HostIp":"0.0.0.0","HostPort":"8200"}]}}}
         with mock.patch.object(ext,"inspect",return_value=info):
             with self.assertRaises(ext.lab.LabError):ext.endpoint(s)
+    def test_patched_openbao_scans_exact_runtime_id(self):
+        s={"repository":"cloud-native-platform-01234567"}
+        image="sha256:"+"a"*64
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with mock.patch.object(ext,"image_ref",return_value=ext.BAO) as upstream, \
+                 mock.patch.object(ext.lab,"hostcmd") as docker, \
+                 mock.patch.object(ext.lab,"run") as config_scan, \
+                 mock.patch.object(ext,"docker_json",return_value=[{"Id":image}]), \
+                 mock.patch.object(ext,"scan_image") as scan:
+                self.assertEqual(ext.patched_bao_image(s,True,root),image)
+                upstream.assert_called_once_with(ext.BAO,False,root,"bao-base")
+                args,kwargs=docker.call_args
+                self.assertEqual(args,("docker","build","--pull","--no-cache","-t",s["repository"]+":openbao-patched","-"))
+                self.assertTrue(kwargs["stdin"].startswith("FROM "+ext.BAO+"\n"))
+                for package in ("busybox","busybox-binsh","ssl_client"):
+                    self.assertIn(package+">=1.38.0-r12",kwargs["stdin"])
+                self.assertTrue(kwargs["stdin"].endswith("USER 10001:10001\n"))
+                config_scan.assert_called_once()
+                scan.assert_called_once_with(image,root,"bao-image")
+                scan.side_effect=ext.lab.LabError("vulnerable runtime")
+                with self.assertRaisesRegex(ext.lab.LabError,"vulnerable runtime"):
+                    ext.patched_bao_image(s,True,root)
+    def test_runtime_scan_preserves_both_security_gates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);image="sha256:"+"a"*64;archive=root/"bao-image.tar"
+            with mock.patch.object(ext.lab,"hostcmd") as docker, mock.patch.object(ext.lab,"run") as scanner:
+                ext.scan_image(image,root,"bao-image")
+                docker.assert_called_once_with("docker","save","-o",archive,image,timeout=240)
+                self.assertEqual(scanner.call_args_list,[mock.call(["trivy","image","--input",archive,"--scanners","vuln","--severity","CRITICAL","--exit-code","1"],timeout=300),mock.call(["trivy","image","--input",archive,"--scanners","vuln","--severity","HIGH","--ignore-unfixed","--exit-code","1"],timeout=300)])
+                scanner.side_effect=ext.lab.LabError("security gate")
+                with self.assertRaisesRegex(ext.lab.LabError,"security gate"):
+                    ext.scan_image(image,root,"bao-image")
     def test_private_file_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"local";ext.private_write(p,"private")

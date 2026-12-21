@@ -164,14 +164,37 @@ def image_ref(image,scan,root,label):
     if len(matches)!=1:raise lab.LabError("Unable to resolve reviewed upstream image digest")
     resolved=matches[0]
     if "@" in image and resolved!=image:raise lab.LabError("OpenBao image digest mismatch")
-    if scan:
-        archive=root/(label+".tar")
-        lab.hostcmd("docker","save","-o",archive,resolved,timeout=240)
-        try:
-            lab.run(["trivy","image","--input",archive,"--scanners","vuln","--severity","CRITICAL","--exit-code","1"],timeout=300)
-            lab.run(["trivy","image","--input",archive,"--scanners","vuln","--severity","HIGH","--ignore-unfixed","--exit-code","1"],timeout=300)
-        finally:archive.unlink()
+    if scan:scan_image(resolved,root,label)
     return resolved
+
+def scan_image(image,root,label):
+    """Scan the exact runtime image; failures never fall back to an unscanned image."""
+    archive=root/(label+".tar")
+    try:
+        lab.hostcmd("docker","save","-o",archive,image,timeout=240)
+        lab.run(["trivy","image","--input",archive,"--scanners","vuln","--severity","CRITICAL","--exit-code","1"],timeout=300)
+        lab.run(["trivy","image","--input",archive,"--scanners","vuln","--severity","HIGH","--ignore-unfixed","--exit-code","1"],timeout=300)
+    finally:archive.unlink(missing_ok=True)
+
+def patched_bao_image(s,scan,root):
+    """Patch the pinned upstream Alpine userland, not the OpenBao binary."""
+    base=image_ref(BAO,False,root,"bao-base")
+    recipe=lab.ROOT/"images/openbao/Dockerfile"
+    dockerfile=recipe.read_text()
+    if not dockerfile.startswith("FROM "+base+"\n"):
+        raise lab.LabError("OpenBao patch recipe base does not match reviewed digest")
+    if scan:
+        lab.run(["trivy","config","--severity","HIGH,CRITICAL","--exit-code","1",recipe],timeout=300)
+    tag=s["repository"]+":openbao-patched"
+    # Text-only build context: no repository, .lab data, certificates or tokens.
+    # Fresh signed Alpine packages; no cache reuse, no upstream fallback.
+    lab.hostcmd("docker","build","--pull","--no-cache","-t",tag,"-",stdin=dockerfile,timeout=600)
+    details=docker_json("image","inspect",tag)
+    if len(details)!=1 or not re.fullmatch(r"sha256:[0-9a-f]{64}",details[0].get("Id","")):
+        raise lab.LabError("Unable to identify patched OpenBao image")
+    image=details[0]["Id"]
+    if scan:scan_image(image,root,"bao-image")
+    return image
 
 def obj(kind,n,s,ns=lab.NS):return lab.obj("get",kind,n,s=s,namespace=ns)
 
@@ -271,8 +294,8 @@ def bootstrap(s,scan):
     if not re.search(r"Encryption Status:\s*Enabled\b",text):raise lab.LabError("K3s Secret encryption not enabled")
     private_write(root/"encryption.json",json.dumps({"uid":s["uid"],"enabled_at_bootstrap":True}))
     print("PASS: K3s reports Secret encryption at rest enabled",flush=True)
-    bao_image=image_ref(BAO,scan,root,"bao-image");eso_image=image_ref(ESO,scan,root,"eso-image")
-    private_write(root/"images.json",json.dumps({"openbao":bao_image,"eso":eso_image,"chart_sha256":CHART_SHA},indent=2))
+    bao_image=patched_bao_image(s,scan,root);eso_image=image_ref(ESO,scan,root,"eso-image")
+    private_write(root/"images.json",json.dumps({"openbao_upstream":BAO,"openbao_runtime_id":bao_image,"eso":eso_image,"chart_sha256":CHART_SHA},indent=2))
     lab.hostcmd("docker","run","--detach","--name",name(s),"--label","io.dispatch.lab.uid="+s["uid"],
        "--network",network(s),"--publish","127.0.0.1::8200","--user",f"{os.getuid()}:{os.getgid()}",
        "--read-only","--tmpfs","/tmp:rw,nosuid,nodev,noexec,size=64m","--cap-drop","ALL","--security-opt","no-new-privileges",

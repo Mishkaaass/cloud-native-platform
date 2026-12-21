@@ -116,7 +116,7 @@ python3 scripts/lab.py check
 python3 scripts/operator_console.py
 ```
 
-The launcher builds three real releases, creates one control-plane node and one worker node with Secret encryption, checks CoreDNS and metrics-server, starts OpenBao outside Kubernetes, installs scoped ESO, synchronizes the external credential and deploys Helm. For the minimal core lab without the external store, omit --external-secrets. Existing labs are not overwritten. `check` runs real in-cluster jobs, verifies the gateway can retrieve inventory, and requires that DNS resolution succeeds but a direct TCP connection to inventory from a probe is blocked.
+The launcher builds three real releases and a security-patched OpenBao derivative (signed Alpine packages on a pinned base), creates one control-plane node and one worker node with Secret encryption, checks CoreDNS and metrics-server, starts OpenBao outside Kubernetes, installs scoped ESO, synchronizes the external credential and deploys Helm. For the minimal core lab without the external store, omit --external-secrets. Existing labs are not overwritten. `check` runs real in-cluster jobs, verifies the gateway can retrieve inventory, and requires that DNS resolution succeeds but a direct TCP connection to inventory from a probe is blocked.
 
 Linux users whose Docker socket requires sudo can use the following explicit alternative. Use the same flag on **every** subsequent lab command. Only Docker and k3d run via sudo; kubectl and Helm remain unprivileged.
 
@@ -303,7 +303,7 @@ The GitHub Actions workflow defines independent gates:
 - **Source and process tests:** Go vet, race detection, HTTP contract tests, independent real process tests and launcher safety tests.
 - **Helm and Terraform plan contracts:** Helm lint and template both configurations; initialize and validate the exact AWS provider version; run mock-provider Terraform plan assertions without credentials.
 - **Secrets and IaC security:** pinned Trivy scanner, secret scan and blocking HIGH/CRITICAL configuration scan.
-- **Real Kubernetes acceptance:** build and scan the three application images plus exact OpenBao and ESO references (all CRITICAL and fixable HIGH), start the isolated external-secret Helm cluster, verify real desktop/mobile responses and execute identity, rotation and all existing drills through the console. No fake success or `continue-on-error` on acceptance.
+- **Real Kubernetes acceptance:** build and scan the three application images plus the exact locally patched OpenBao image ID and resolved ESO digest (all CRITICAL and fixable HIGH), start the isolated external-secret Helm cluster, verify real desktop/mobile responses and execute identity, rotation and all existing drills through the console. No fake success or `continue-on-error` on acceptance.
 - **Argo CD GitOps reconciliation:** after publication to public main, a separate cluster reconciles the exact Git revision and self-heals actual drift.
 
 Local source verification:
