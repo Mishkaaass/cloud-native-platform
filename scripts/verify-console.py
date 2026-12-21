@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import tempfile
 import threading
 from pathlib import Path
@@ -57,7 +58,6 @@ def main():
                     errors=[];external=[]
                     page.on('pageerror',lambda e:errors.append(str(e)))
                     page.on('request',lambda req:external.append(req.url.split('#')[0]) if req.url.startswith(('http://','https://')) and not req.url.startswith(server.origin+'/') else None)
-                    page.on('dialog',lambda dialog:dialog.accept())
                     response=page.goto(server.origin+'/#'+console.token,wait_until='domcontentloaded',timeout=30000)
                     assert response and response.status==200
                     assert "frame-ancestors 'none'" in response.headers.get('content-security-policy','')
@@ -66,7 +66,20 @@ def main():
                     expect(page.locator('#k-pods')).to_have_text('2 / 2',timeout=60000)
                     expect(page.locator('#k-inventory')).to_have_text('Ready')
                     assert page.locator('#top-pods .pod-node').count()==2
+                    expect(page.locator('footer')).to_contain_text('Developed by Moshe Bogo')
+                    expect(page.locator('#op-command')).to_have_text('No command started')
+                    expect(page.locator('#overview-progress')).to_contain_text('experiments verified',timeout=60000)
+                    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                     screenshot(page,'overview.png')
+                    page.locator('[data-go="workshop"]').first.click()
+                    expect(page.locator('#missions')).to_contain_text('Verify network isolation')
+                    expect(page.locator('#missions details[open]')).to_have_count(1)
+                    page.locator('#missions details[open] [data-run="check"]').click()
+                    expect(page.locator('#experiment-dialog')).to_be_visible()
+                    expect(page.locator('#dialog-expected')).to_contain_text('TCP connections fail')
+                    page.locator('#cancel-run').click()
+                    expect(page.locator('#experiment-dialog')).not_to_be_visible()
+                    assert console.operations()['current'] is None
                     page.locator('[data-page="workloads"]').click()
                     actual=console.snapshot()
                     for pod in actual['pods']:expect(page.locator('#pods')).to_contain_text(pod['name'])
@@ -100,11 +113,17 @@ def main():
                         page.locator('[data-page="'+view+'"]').click()
                         button=page.locator('section[data-view="'+view+'"] [data-run="'+action+'"]')
                         expect(button).to_be_enabled(timeout=60000)
+                        button.click()
+                        expect(page.locator('#experiment-dialog')).to_be_visible()
+                        expect(page.locator('#dialog-expected')).not_to_be_empty()
                         with page.expect_response(lambda r:r.url==server.origin+'/api/run' and r.request.method=='POST',timeout=30000) as submitted:
-                            button.click()
+                            page.locator('#confirm-run').click()
                         reply=submitted.value
                         assert reply.status==202,action
-                        ident=reply.json()['id']
+                        payload=reply.json();ident=payload['id']
+                        expected_argv=[oc.sys.executable,str(lab.ROOT/'scripts/lab.py'),*(['--linux-sudo'] if console.owned['sudo'] else []),action]
+                        assert payload['command']==shlex.join(expected_argv)
+                        expect(page.locator('#op-command')).to_have_text('$ '+payload['command'],timeout=30000)
                         expect(page.locator('#op-status')).to_have_attribute('data-operation-id',ident,timeout=30000)
                         if action=='scale':
                             # Wake on either real scale-out OR a terminal result; never
@@ -124,6 +143,8 @@ def main():
                         # FAILED is terminal, not a reason to wait out the success timeout.
                         expect(page.locator('#op-status')).to_have_text(re.compile(r'^(PASSED|FAILED)$'),timeout=660000)
                         final=oc.require_operation_passed(console.operations(),ident,action)
+                        expect(page.locator('#op-verdict')).to_contain_text('Verified (exit 0)')
+                        expect(page.locator('#op-log')).not_to_have_text('No operation output yet.')
                         logs='\n'.join(final['logs'])
                         expected={'check':'PASS: authenticated catalog','recovery':'PASS: Deployment replaced',
                                   'scale':'PASS: automatic scale-in','canary':'PASS: promoted real v2',
@@ -144,11 +165,18 @@ def main():
                     for action,view in sequence:run(action,view)
                     page.locator('[data-page="workshop"]').click()
                     expect(page.locator('#missions')).to_contain_text('Last result: PASSED')
+                    expected_count=7 if console.owned.get('external_secrets') else 1 if mode=='gitops' else 5
+                    # GitOps also supports the separate read-only check mission, not run in its acceptance sequence.
+                    expect(page.locator('#mission-progress')).to_have_text('1 of 2 experiments verified' if mode=='gitops' else f'{expected_count} of {expected_count} experiments verified')
                     screenshot(page,'workshop.png')
                     page.set_viewport_size({'width':390,'height':844})
                     page.locator('[data-page="overview"]').click()
                     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                     expect(page.locator('#connection')).to_have_text('LIVE',timeout=60000)
+                    expect(page.locator('footer')).to_contain_text('Developed by Moshe Bogo')
+                    page.locator('[data-page="workshop"]').click()
+                    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                    page.locator('[data-page="overview"]').click()
                     screenshot(page,'mobile.png')
                     assert not errors,errors
                     assert not external,external

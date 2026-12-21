@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import threading
@@ -201,6 +202,10 @@ class Console:
                     'logs':list(self.logs),'results':[dict(x) for x in self.results],'evidence':json.loads(json.dumps(self.evidence)),
                     'allowed':[k for k in DRILLS if self.allowed(k)]}
 
+    def command_for(self,action):
+        if not self.allowed(action):raise ValueError('Operation is not allowed in this ownership mode')
+        return [sys.executable,str(lab.ROOT/'scripts/lab.py'),*(['--linux-sudo'] if self.owned['sudo'] else []),action]
+
     def start(self,action):
         if not self.allowed(action):
             raise ValueError('Operation is not allowed in this ownership mode')
@@ -210,16 +215,14 @@ class Console:
             self.scope()
             self.logs.clear()
             self.evidence={}
+            command=self.command_for(action)
             self.operation={'id':secrets.token_hex(6),'action':action,'title':DRILLS[action][0],
-                            'status':'running','started':utc(),'finished':None,'exit_code':None}
-            self.worker=threading.Thread(target=self.execute,args=(action,),name='owned-lab-drill')
+                            'command':shlex.join(command),'status':'running','started':utc(),'finished':None,'exit_code':None}
+            self.worker=threading.Thread(target=self.execute,args=(command,),name='owned-lab-drill')
             self.worker.start()
             return dict(self.operation)
 
-    def execute(self,action):
-        command=[sys.executable,str(lab.ROOT/'scripts/lab.py')]
-        if self.owned['sudo']:command.append('--linux-sudo')
-        command.append(action)
+    def execute(self,command):
         rc=1
         try:
             self.scope()

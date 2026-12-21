@@ -61,7 +61,7 @@ The original GitHub Actions archive has limited retention. The checked-in receip
 
 ## Quick start
 
-**Run locally. No AWS account, cloud credentials, API key or cloud spend required.** Choose the full external-secret workshop to experience the platform. A minimal core lab and a separate GitOps lab are also available.
+**Run locally. No AWS account, cloud credentials, API key or cloud spend required.** Start with the core lab for the shortest first experience, or choose the complete external-secret lab for the credential lifecycle workshop. GitOps is a separate lab.
 
 Recommended: 4 CPU cores, at least 8 GB available to Docker (more for ESO and Argo CD), 16 GB free disk, and approved outbound HTTPS. The launcher creates a new, uniquely named k3d cluster using a private kubeconfig in `.lab/`; your normal Kubernetes context is not changed. Use your own or an approved disposable development environment.
 
@@ -159,47 +159,49 @@ python3 scripts/tools.py
 
 The installer downloads the reviewed k3d, kubectl and Helm versions into `.lab/bin/` and verifies their checksums. No global installer or `curl | sh`.
 
-**Choose one startup path:**
+**Choose one lab and one Docker access mode.** The core path skips OpenBao and ESO, not Kubernetes.
+
+| Experience | Core (quickest) | Full external-secret lab |
+| :--- | :---: | :---: |
+| Real Kubernetes, Helm, HPA, network isolation | ✓ | ✓ |
+| Recovery, canary and rollback | ✓ | ✓ |
+| External OpenBao + ESO, identity and credential rotation | — | ✓ |
 
 <details open>
-<summary><strong>Standard — local Docker already accessible to your user</strong></summary>
-
-```bash
-python3 scripts/lab.py doctor
-python3 scripts/lab.py up --external-secrets
-python3 scripts/lab.py check
-```
-
-</details>
-
-<details>
-<summary><strong>Linux only — Docker requires sudo</strong></summary>
-
-```bash
-sudo -v
-python3 scripts/lab.py --linux-sudo doctor
-python3 scripts/lab.py --linux-sudo up --external-secrets
-python3 scripts/lab.py --linux-sudo check
-```
-
-Use the same `--linux-sudo` option before the action on every subsequent lab command, and on the operator console launcher. Only Docker and k3d run through sudo; kubectl and Helm remain unprivileged.
-
-</details>
-
-The full launcher builds three real application releases, creates one control-plane node and one worker node with Secret encryption, verifies CoreDNS and metrics-server, builds the security-patched OpenBao image from its pinned base, starts the external store, installs scoped ESO, synchronizes the workload credential and deploys Helm. The `check` command verifies real permitted traffic and blocked direct access to the inventory service.
-
-<details>
-<summary><strong>Alternative: minimal core lab without external secrets</strong></summary>
-
-Use a fresh checkout and omit `--external-secrets` from the chosen startup command:
+<summary><strong>Core — quickest hands-on experience</strong></summary>
 
 ```bash
 python3 scripts/lab.py up
 ```
 
-For Linux sudo mode use `python3 scripts/lab.py --linux-sudo up`. This mode does not demonstrate OpenBao, ESO or credential rotation and does not satisfy the full release review. Use a separate fresh checkout for [GitOps mode](#gitops-mode--argo-cd).
+Linux only, if Docker requires sudo:
+
+```bash
+sudo -v
+python3 scripts/lab.py --linux-sudo up
+```
 
 </details>
+
+<details>
+<summary><strong>Full — includes external secrets and rotation</strong></summary>
+
+```bash
+python3 scripts/lab.py up --external-secrets
+```
+
+Linux only, if Docker requires sudo:
+
+```bash
+sudo -v
+python3 scripts/lab.py --linux-sudo up --external-secrets
+```
+
+</details>
+
+The launcher runs its own toolchain check, builds three real application releases, creates the owned cluster with encryption at rest, verifies system components and confirms the application has working endpoints and real HTTP traffic before returning. The full path also downloads and patches OpenBao, installs scoped ESO and synchronizes the external credential. Initial builds, image downloads and controller readiness can take several minutes depending on your machine and network. There is no timed startup guarantee.
+
+Open the console immediately after `up` succeeds; run network isolation as the first guided experiment instead of repeating the full isolation drill before opening the interface. This changes the **demo sequence**, not the CI or independent release-review gates. Use the same `--linux-sudo` option on every subsequent lab/console command if chosen at startup. Do not run both startup alternatives in the same checkout. The core mode does not demonstrate external credentials or satisfy the complete release review.
 
 <details>
 <summary><strong>Troubleshooting — registry access, prerequisites or startup failure</strong></summary>
@@ -226,7 +228,7 @@ A denial or timeout is a blocker to diagnose, not a reason to bypass registry co
 
 ### 3. Open the platform
 
-**Operator console — recommended.** Start it in the same checkout after `check` passes:
+**Operator console — recommended.** Start it in the same checkout after `up` succeeds:
 
 ```bash
 python3 scripts/operator_console.py
@@ -287,11 +289,11 @@ The port-forward selects a backing Pod; it is not a per-request load balancer. U
 | Self-healing & scaling | Actual replacement Pods and HPA scale-out/scale-in |
 | Release management | Canary traffic, promotion, failed readiness and rollback |
 
-Follow the [operator workshop](#operator-workshop) and [external secrets workshop](#external-secrets-workshop) for the full sequence. Use either the console or CLI for mutations, never both at once. When finished, close the console and optional port-forward with Ctrl+C; the cluster is retained. See [cleanup](#cleanup) to remove only the owned disposable lab.
+Open **Guided experiments** and follow the recommended path for your active lab. Each experiment explains the purpose, actual changes, expected result and impact before confirmation. The live read-only terminal displays the exact fixed process command, elapsed time, real output and final exit verdict. Only a successful real operation counts toward session progress. Follow the [operator workshop](#operator-workshop) and [external secrets workshop](#external-secrets-workshop) for CLI alternatives. Use either the console or CLI for mutations, never both at once. When finished, close the console and optional port-forward with Ctrl+C; the cluster is retained. See [cleanup](#cleanup) to remove only the owned disposable lab.
 
 ## Live operator console
 
-The main experience is the **local platform console**, not a second business application. It uses the existing isolated cluster and fixed operator commands. Live views show actual ready Nodes, Pods, Service endpoints, HPA CPU samples, events, policy objects, Secret references (never values), and Helm history or Argo CD status depending on ownership mode. Run the real experiments from the workshop; the console records their exit status and actual output, including measured traffic distribution and load counts.
+The main experience is **Dispatch — Interactive Kubernetes Lab**, a guided local platform console developed by Moshe Bogo, not a second business application. The overview explains the application and the operator's role; the workshop shows a mode-aware learning path. The fixed command and actual process output stay visible in a dedicated terminal, with evidence and a plain-language explanation after the real exit status is known. It uses the existing isolated cluster and fixed operator commands. Live views show actual ready Nodes, Pods, Service endpoints, HPA CPU samples, events, policy objects, Secret references (never values), and Helm history or Argo CD status depending on ownership mode. Run the real experiments from the workshop; the console records their exit status and actual output, including measured traffic distribution and load counts.
 
 After the quick start above, launch from the same checkout:
 
@@ -310,7 +312,7 @@ Open the **private session URL printed in the terminal**. The console binds to a
 | Network & secrets | Live policies, endpoint membership, secret references; active isolation experiment |
 | External secrets | Live ESO conditions; scoped identity, RBAC, bootstrap encryption and credential rotation in the external-secret lab |
 | Release & GitOps | Helm history, canary and rollback, or actual Argo sync/revision and drift repair in a separate GitOps lab |
-| Workshop | Guided experiments with real command output and session-scoped results |
+| Guided experiments | Mode-aware recommended path, why/steps/impact/expected evidence, explicit confirmation and real terminal output with session-scoped results |
 | Cloud foundation | Existing Terraform/EKS/IAM design and credential-free mock plan commands, not a live AWS cluster |
 
 The dashboard's topology is a configured request-path view based on current API observations, not a packet capture. CPU history is collected in the browser and missing metrics remain unavailable. The external-secret view distinguishes actual ESO conditions from successful drills. Core/GitOps mode does not claim external vault integration. No cloud acceptance is claimed. Its browser verification is part of the required runtime gate; screenshots are collected from actual successful execution.
