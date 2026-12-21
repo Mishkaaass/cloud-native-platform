@@ -33,6 +33,16 @@ class ProjectionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):c.start(action)
             c.operation={'status':'running'}
             with self.assertRaises(RuntimeError):c.start('check')
+    def test_terminal_result_requires_exact_operation_and_exit_code(self):
+        data={'current':{'id':'one','action':'check','status':'passed','exit_code':0}}
+        self.assertIs(oc.require_operation_passed(data,'one','check'),data)
+        for fields in ({'status':'failed','exit_code':1},{'status':'running','exit_code':None},
+                       {'exit_code':1},{'id':'other'},{'action':'scale'}):
+            changed={'current':dict(data['current'],**fields)}
+            with self.assertRaises(oc.LabErrorForReview):
+                oc.require_operation_passed(changed,'one','check')
+        with self.assertRaisesRegex(oc.LabErrorForReview,'status=failed exit_code=1'):
+            oc.require_operation_passed({'current':dict(data['current'],status='failed',exit_code=1)},'one','check')
     def test_ownership_changes_fail(self):
         state={'cluster':'cnlab-0123456789ab','uid':'owned','source':'a'*64,'mode':'helm','sudo':False}
         with mock.patch.object(oc.lab,'scope',side_effect=[state,dict(state,uid='different')]):
