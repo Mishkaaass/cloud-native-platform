@@ -1,12 +1,10 @@
 <div align="center">
 
-<img src="docs/media/platform-hero.svg" width="100%" alt="Dispatch Cloud-Native Platform — conceptual animated architecture">
-
 # Cloud-Native Platform
 
-**Dispatch — a live Kubernetes platform engineering lab**
+**A hands-on Kubernetes platform engineering lab**
 
-Operate the cluster, not just the application. Real Pods, measured autoscaling, external secrets, isolated networks, progressive delivery and recoverable releases.
+Operate a real local Kubernetes platform. Learn how workloads stay available, secrets are managed, traffic is isolated, and releases recover — with guided experiments and a live read-only terminal.
 
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.37-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?style=flat-square&logo=go&logoColor=white)
@@ -20,23 +18,36 @@ Operate the cluster, not just the application. Real Pods, measured autoscaling, 
 
 </div>
 
-> **Verified engineering lab.** All five hosted verification jobs passed on [main run 50782046822](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822), source `8af35f1d7573fb8210a293327f610a2e9edd8752`, including the patched external-secret runtime, browser-driven rotation, HPA, recovery, canary, rollback and exact-revision GitOps. This is recorded evidence for that revision, not independent local or cross-platform acceptance. See [release gates](docs/RELEASE.md) before publishing a newer stable tag. No AWS resources have been provisioned.
+## The actual platform
 
-## Start here
+<div align="center">
 
-| Experience | What you operate |
+[<img src="docs/media/console-overview.webp" width="100%" alt="Actual cloud-native-platform overview with guided experiments, live node and Pod status, operator terminal and Moshe Bogo developer credit">](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50808654929/artifacts/17442846280)
+
+</div>
+
+**Learn by operating.** Start with an explanation, predict the behavior, run a real experiment, watch the actual command output, and compare the result. No mocked cluster or invented metrics.
+
+| Start here | What you operate |
 | --- | --- |
-| [Platform console](#live-operator-console) | Actual cluster state and guided failure experiments |
+| [Quick start](#quick-start) | Core lab for a quicker first experience, or full external-secret lab |
+| [Live console](#live-operator-console) | Live Kubernetes state, guided learning path and real process terminal |
 | [External secrets](#external-secrets-workshop) | OpenBao, scoped ESO identity, rotation and audited access |
-| [Delivery workshop](#operator-workshop) | Autoscaling, canary, failed readiness, recovery |
-| [GitOps mode](#gitops-mode--argo-cd) | Separate exact-revision Argo CD cluster |
-| [AWS foundation](#from-local-kubernetes-to-aws-eks) | Private EKS, IAM, KMS and credential-free mock plans |
+| [Operator workshop](#operator-workshop) | Network isolation, recovery, autoscaling, canary and rollback |
+| [GitOps mode](#gitops-mode--argo-cd) | Separate Argo CD cluster reconciled to the exact published revision |
+| [AWS design](#from-local-kubernetes-to-aws-eks) | Private EKS and IAM design; credential-free mock plans, no cloud provisioning |
 
-**Hosted evidence (limited retention):** [Operator console and secret rotation](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430916284) · [Desktop/mobile workload](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430159951) · [GitOps console](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17429574231) · [Stable workload release v1.0.0](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0).
+### See a real credential rotation
 
-[<img src="https://github.com/Mishkaaass/cloud-native-platform/releases/download/v1.0.0/v1-1440.png" width="760" alt="Actual published Dispatch v1.0.0 workload capture">](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0)
+<div align="center">
 
-The header is conceptual artwork. The screenshot is the actual stable workload, not evidence of the new secret-management candidate. The linked hosted artifacts show the newer workshop on its verified revision. A new stable tag still requires independent local acceptance and evidence integrity checks.
+[<img src="docs/media/console-rotation.webp" width="100%" alt="Actual external credential rotation result showing HTTP 200 for the new credential, HTTP 401 for the old credential and live terminal evidence">](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50808654929/artifacts/17442846280)
+
+</div>
+
+The two previews are cropped/resized from original browser acceptance PNGs of main commit `ab27ff87e599fd7e0b745f40fbb8e81f58ab5caa`. The actual Helm/console acceptance job passed; its archive SHA-256 and all eight original screenshot hashes were independently checked. These are historical captures of the real interface, not generated artwork, not a packet capture, and not evidence of a complete new stable release. [Capture provenance](docs/media/PROVENANCE.md) · [Original screenshots and receipt](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50808654929/artifacts/17442846280) (limited retention).
+
+> **Release status:** the complete release requires all five gates on the exact final main revision, independent Linux reference acceptance and reviewed evidence. [Current CI](https://github.com/Mishkaaass/cloud-native-platform/actions/workflows/ci.yml) · [Release checklist](docs/RELEASE.md). The previously published [v1.0.0](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0) is the original workload release, not the redesigned console. No AWS resources have been created.
 
 ## Why this project exists
 
@@ -458,9 +469,13 @@ sequenceDiagram
 
 ## Verification
 
-### Latest verified external-secret revision (2026-12-21)
+### Historical all-five-gate external-secret revision (2026-12-21)
 
 All five jobs on [run 50782046822](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822) passed on `8af35f1d7573fb8210a293327f610a2e9edd8752`: source/process, Helm/Terraform, security, real Kubernetes/browser/console acceptance and exact-revision Argo CD reconciliation. The hosted logs record successful OpenBao TLS, encrypted Raft, revoked bootstrap root, ESO synchronization, browser-initiated identity and rotation, recovery, autoscaling, canary and rollback. [Console evidence](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430916284) · [Workload evidence](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430159951) · [GitOps evidence](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17429574231) · [Terraform lock artifact](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17429318815). Artifact metadata and hosted results are not a substitute for the independent release review below.
+
+### Redesigned console — verified Helm acceptance (2026-12-21)
+
+[Run 50808654929](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50808654929) tested main `ab27ff87e599fd7e0b745f40fbb8e81f58ab5caa`. The real Kubernetes/console job passed all eight browser-driven operations; its first GitOps attempt timed out waiting for the Argo CD Redis Deployment. That timeout is not a proven root cause. See the [workflow history](https://github.com/Mishkaaass/cloud-native-platform/actions/workflows/ci.yml) for subsequent revisions and attempts; the required runtime gates have not been relaxed.
 
 ### Measured hosted acceptance (2026-12-20)
 
@@ -512,7 +527,7 @@ For a clean Linux x86-64 clone with CPython 3.13/3.14, Docker and Google Chrome:
 ```bash
 python3 scripts/review.py
 # If Docker needs sudo: python3 scripts/review.py --linux-sudo
-````
+```
 
 Run exactly one of these commands, in a fresh clone of the current published main. It installs the reviewed local tools, runs actual workload browser cases and full console acceptance including external identity and rotation, verifies evidence against the checkout and writes `.lab/reference-review.json` only after success. It deliberately retains the owned cluster so you can explore and does not publish anything or contact AWS. See [release gates and evidence](docs/RELEASE.md).
 
