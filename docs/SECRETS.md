@@ -18,7 +18,7 @@ In a fresh clone:
     python3 scripts/lab.py up --external-secrets
     python3 scripts/operator_console.py
 
-If Docker requires sudo on Linux, put --linux-sudo before every lab command and on the console launcher. OpenSSL is required. Open the private session URL printed by the console. The startup checks CoreDNS and metrics-server before deployment and reports unavailable dependencies without changing the host network.
+If Docker requires sudo on Linux, put --linux-sudo before every lab command and on the console launcher. OpenSSL is required. Open the private session URL printed by the console. The startup checks CoreDNS and metrics-server before deployment and reports unavailable dependencies without changing the host network. Public OpenBao/ESO image pulls and the OpenBao patch build use fresh private credential-free CLI configs inside the ignored lab directory, with the explicitly selected local Unix Docker endpoint. Existing Docker credentials and contexts are not changed. The normal context lookup remains read-only. Registry failures fail closed, without falling back to cached or unreviewed images.
 
 In **External secrets**, run the identity experiment, then rotate the credential. Alternatively stop the console before CLI mutations:
 
@@ -27,7 +27,7 @@ In **External secrets**, run the identity experiment, then rotate the credential
 
 Identity verification requires the owned bootstrap encryption-status record, workload Secret RBAC denials, scoped ESO and denied cross-namespace read, actual wrong-subject and wrong-audience JWT rejection, allowed KV read and denied unrelated read/write, HMAC audit evidence and an actual authenticated catalog request.
 
-Rotation first proves that the old credential works, then writes a new OpenBao version with CAS, waits for ESO Ready, ownership UID and exact value equality, restarts inventory then stable gateway, and requires new=HTTP 200 and old=HTTP 401 from an actual authorized gateway. New audited scoped reads and a working catalog are required. Secret bytes travel only in memory, stdin and private TLS API bodies, never in screenshots or receipts. Failed operations remain failed.
+Rotation first proves that the old credential works, then writes a new OpenBao version with CAS, waits for ESO Ready, ownership UID and exact value equality, restarts inventory then stable gateway, waits for matching EndpointSlices and real data-plane controls (unauthenticated HTTP 401 from every ready stable gateway to the Service and Pod addresses, plus three consecutive authenticated catalog HTTP 200 responses), then requires new=HTTP 200 and old=HTTP 401 from every ready stable gateway. Credential challenges are strict; a wrong response, execution failure or changed gateway set fails the operation, with only sanitized error categories recorded. New audited scoped reads and a working catalog are required. Secret bytes travel only in memory, stdin and private TLS API bodies, never in screenshots or receipts. Failed operations remain failed.
 
 **Availability:** environment variables do not update in running containers. This single-key maintenance rotation may briefly interrupt catalog requests; it is not seamless dual-key rotation. Finish any canary first. If interrupted, run secret-reconcile to converge on the CURRENT external version rather than restoring a stale token.
 

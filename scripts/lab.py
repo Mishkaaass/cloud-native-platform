@@ -94,12 +94,16 @@ def image(s,version):return s['repository']+':'+version+'-'+s['source'][:16]
 def values(s,version='v1',canary=False,autoscale=True):
     return {'image':{'repository':s['repository'],'pullPolicy':'Never'},'stable':{'tag':version+'-'+s['source'][:16],'replicas':2},'canary':{'enabled':canary,'tag':'v2-'+s['source'][:16],'replicas':1},'inventory':{'tag':'v1-'+s['source'][:16]},'hpa':{'enabled':autoscale}}
 
-def local_docker():
+def docker_endpoint():
     machine()
     if os.environ.get('DOCKER_HOST') or os.environ.get('DOCKER_CONTEXT'):raise LabError('Unset DOCKER_HOST and DOCKER_CONTEXT; remote engines are refused')
     context=hostcmd('docker','context','show',capture=True,quiet=True).stdout.strip()
     endpoint=json.loads(hostcmd('docker','context','inspect',context,capture=True,quiet=True).stdout)[0]['Endpoints']['docker']['Host']
-    if not endpoint.startswith('unix://'):raise LabError('Only a local Unix Docker socket is supported (WSL2 on Windows)')
+    if not endpoint.startswith('unix:///'):raise LabError('Only a local Unix Docker socket is supported (WSL2 on Windows)')
+    return endpoint
+
+def local_docker():
+    docker_endpoint()
     hostcmd('docker','info','--format','{{.OSType}} {{.Architecture}} {{.MemTotal}}')
 
 def doctor():
@@ -206,15 +210,15 @@ def service_endpoints(service,minimum=1,exact=None):
     if not selector:return False
     labels=','.join(f'{key}={value}' for key,value in sorted(selector.items()))
     pods=obj('get','pods','-l',labels)['items']
-    expected={p['metadata']['uid'] for p in pods if not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))}
+    expected={p['metadata']['uid'] for p in pods if not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in (p.get('status',{}).get('conditions') or []))}
     slices=obj('get','endpointslices','-l','kubernetes.io/service-name='+service)['items']
     actual=set()
     for sl in slices:
-        for e in sl.get('endpoints',[]):
+        for e in (sl.get('endpoints') or []):
             conditions=e.get('conditions',{})
             if conditions.get('ready') is not True or conditions.get('terminating') is True:continue
             ref=e.get('targetRef',{})
-            if ref.get('kind')!='Pod' or not ref.get('uid') or not any(x.get('name')=='http' and x.get('port')==8080 and x.get('protocol','TCP')=='TCP' for x in sl.get('ports',[])):
+            if ref.get('kind')!='Pod' or not ref.get('uid') or not any(x.get('name')=='http' and x.get('port')==8080 and x.get('protocol','TCP')=='TCP' for x in (sl.get('ports') or [])):
                 return False
             actual.add(ref['uid'])
     return len(expected)>=minimum and (exact is None or len(expected)==exact) and actual==expected
@@ -246,7 +250,7 @@ def sample(s,count=40):
     return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)],120))
 
 def pod_ready(p):
-    return not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))
+    return not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in (p.get('status',{}).get('conditions') or []))
 
 def inventory_identity():
     if not service_endpoints('inventory',exact=1):raise LabError('Inventory endpoints not converged')

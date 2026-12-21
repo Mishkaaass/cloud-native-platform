@@ -7,10 +7,12 @@ import os
 import re
 import secrets
 import ssl
+import tempfile
 import urllib.error
 import urllib.request
 
 import lab
+from pathlib import Path
 from tools import checked, download
 
 BAO = "ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
@@ -156,8 +158,21 @@ def certificate(root):
     (c/"ca.key").unlink()
     private_write(c/"bao.hcl",CONFIG)
 
+def public_registry(root,*args,**kw):
+    """Use anonymous public GHCR access, on the already selected local engine.
+
+    A new private config per operation avoids stale host auth and credential
+    helpers. Buildx may write files as root, so retain this ignored lab-local
+    directory rather than deleting files with elevated privileges.
+    """
+    endpoint=lab.docker_endpoint()
+    config=tempfile.mkdtemp(prefix="public-registry-",dir=root)
+    private_write(Path(config)/"config.json",json.dumps({"auths":{"ghcr.io":{}}}))
+    return lab.hostcmd("docker","--config",config,"--host",endpoint,*args,**kw)
+
 def image_ref(image,scan,root,label):
-    lab.hostcmd("docker","pull",image,timeout=600)
+    if image not in (BAO,ESO):raise lab.LabError("Unreviewed public registry image")
+    public_registry(root,"pull",image,timeout=600)
     d=docker_json("image","inspect",image)[0]
     repo=image.split("@")[0].rsplit(":",1)[0]
     matches=[x for x in d.get("RepoDigests",[]) if re.fullmatch(re.escape(repo)+r"@sha256:[0-9a-f]{64}",x)]
@@ -188,7 +203,7 @@ def patched_bao_image(s,scan,root):
     tag=s["repository"]+":openbao-patched"
     # Text-only build context: no repository, .lab data, certificates or tokens.
     # Fresh signed Alpine packages; no cache reuse, no upstream fallback.
-    lab.hostcmd("docker","build","--pull","--no-cache","-t",tag,"-",stdin=dockerfile,timeout=600)
+    public_registry(root,"build","--pull","--no-cache","-t",tag,"-",stdin=dockerfile,timeout=600)
     details=docker_json("image","inspect",tag)
     if len(details)!=1 or not re.fullmatch(r"sha256:[0-9a-f]{64}",details[0].get("Id","")):
         raise lab.LabError("Unable to identify patched OpenBao image")
@@ -360,20 +375,48 @@ def verify():
     lab.check()
     print(f"PASS: external secret boundary; version={version}; audited scoped reads={count}; wrong subject/audience and unauthorized reads/writes denied",flush=True)
 
-def gateway(s):
-    for p in lab.obj("get","pods","-l","role=gateway,track=stable",s=s)["items"]:
-        if lab.pod_ready(p) and not p["metadata"].get("deletionTimestamp"):return p["metadata"]["name"]
-    raise lab.LabError("No ready owned gateway")
+def gateways(s):
+    pods=lab.obj("get","pods","-l","app.kubernetes.io/name=dispatch,role=gateway,track=stable",s=s)["items"]
+    ready=sorted(p["metadata"]["name"] for p in pods if lab.pod_ready(p))
+    if len(ready)<2:raise lab.LabError("Expected at least two ready owned stable gateways")
+    return ready
 
 def auth_probe(s,value,expected):
-    lab.kub("exec","-i",gateway(s),"--","/platform","credential-check",str(expected),s=s,stdin=value,capture=True,quiet=True,timeout=20)
-    print(f"PASS: inventory credential challenge returned HTTP {expected}",flush=True)
+    if expected not in (200,401):raise lab.LabError("Invalid credential challenge expectation")
+    names=gateways(s)
+    for pod in names:
+        # Never print captured stdout/stderr or stdin. Only project fixed error
+        # categories and numeric HTTP statuses emitted by the reviewed binary.
+        result=lab.kub("exec","-i",pod,"--","/platform","credential-check",str(expected),s=s,stdin=value,capture=True,quiet=True,check=False,timeout=20)
+        if result.returncode:
+            error=result.stderr or ""
+            match=re.search(r"(?m)^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} credential challenge returned HTTP ([1-5][0-9]{2}); expected ([1-5][0-9]{2})$",error)
+            if match:
+                detail=f"HTTP {match.group(1)} instead of {expected}"
+            elif re.search(r"(?m)^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} credential challenge transport failed$",error):
+                detail="credential challenge transport failed"
+            else:detail="credential challenge execution failed"
+            raise lab.LabError(f"{pod}: {detail} (exit {result.returncode}); no raw output or credential recorded")
+        print(f"PASS: {pod} inventory credential challenge returned HTTP {expected}",flush=True)
+    if gateways(s)!=names:raise lab.LabError("Stable gateways changed during credential challenge")
 
 def restart_workloads(s):
     for n in ("inventory","gateway-stable"):
         lab.kub("rollout","restart","deployment/"+n,s=s)
         lab.kub("rollout","status","deployment/"+n,"--timeout=180s",s=s,timeout=200)
     lab.wait_endpoints("inventory",exact=1);lab.wait_endpoints("gateway",minimum=2)
+    # Deployment readiness and EndpointSlices are control-plane signals; the
+    # new Pod's Service routes and policy rules may still be converging.
+    # Establish real unauthenticated HTTP 401 controls on both addresses from
+    # each replacement gateway, then require three consecutive live catalog
+    # HTTP 200 responses through the gateway Service before testing credentials.
+    identity=lab.inventory_identity();names=gateways(s)
+    for pod in names:
+        lab.kub("exec",pod,"--","/platform","network-control",*identity[2:],s=s,timeout=90)
+    lab.job(s,["await-http","http://gateway:8080/api/catalog"],90)
+    if lab.inventory_identity()!=identity or gateways(s)!=names:
+        raise lab.LabError("Workload identity changed during post-rotation readiness")
+    print("PASS: replacement gateway data plane ready for strict credential challenges",flush=True)
 
 def rotate():
     s=owned();bao=Bao(s);token,old,version=remote(bao)

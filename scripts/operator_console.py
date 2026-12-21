@@ -49,7 +49,7 @@ def status_summary(resources,nodes,events,mode,revision,history,argo):
     for p in kind('Pod'):
         m=p['metadata'];labels=m.get('labels',{});s=p.get('status',{})
         if labels.get('app.kubernetes.io/name')!='dispatch':continue
-        containers=s.get('containerStatuses',[])
+        containers=s.get('containerStatuses') or []
         pods.append({'name':m['name'],'uid':m['uid'],'role':labels.get('role'),'track':labels.get('track'),
                      'node':p['spec'].get('nodeName'),'ip':s.get('podIP'),'phase':s.get('phase','Unknown'),
                      'ready':lab.pod_ready(p),'restarts':sum(x.get('restartCount',0) for x in containers),
@@ -69,7 +69,7 @@ def status_summary(resources,nodes,events,mode,revision,history,argo):
     for sl in kind('EndpointSlice'):
         service=sl['metadata'].get('labels',{}).get('kubernetes.io/service-name')
         if service:
-            endpoints.setdefault(service,set()).update(e.get('targetRef',{}).get('name','') for e in sl.get('endpoints',[]) if e.get('conditions',{}).get('ready') is True and e.get('conditions',{}).get('terminating') is not True)
+            endpoints.setdefault(service,set()).update(e.get('targetRef',{}).get('name','') for e in (sl.get('endpoints') or []) if e.get('conditions',{}).get('ready') is True and e.get('conditions',{}).get('terminating') is not True)
     services=[{'name':s['metadata']['name'],'ip':s['spec'].get('clusterIP'),'type':s['spec'].get('type'),
                'selector':s['spec'].get('selector',{}),'endpoints':sorted(endpoints.get(s['metadata']['name'],set())-{''})}
               for s in kind('Service')]
@@ -77,15 +77,15 @@ def status_summary(resources,nodes,events,mode,revision,history,argo):
     hpa=None
     if autoscaler:
         spec=autoscaler['spec'];st=autoscaler.get('status',{})
-        cpu=next((m.get('resource',{}).get('current',{}).get('averageUtilization') for m in st.get('currentMetrics',[]) if m.get('resource',{}).get('name')=='cpu'),None)
-        target=next((m.get('resource',{}).get('target',{}).get('averageUtilization') for m in spec.get('metrics',[]) if m.get('resource',{}).get('name')=='cpu'),None)
+        cpu=next((m.get('resource',{}).get('current',{}).get('averageUtilization') for m in (st.get('currentMetrics') or []) if m.get('resource',{}).get('name')=='cpu'),None)
+        target=next((m.get('resource',{}).get('target',{}).get('averageUtilization') for m in (spec.get('metrics') or []) if m.get('resource',{}).get('name')=='cpu'),None)
         hpa={'cpu':cpu,'target':target,'min':spec.get('minReplicas'),'max':spec.get('maxReplicas'),
              'desired':st.get('desiredReplicas'),'current':st.get('currentReplicas'),
-             'conditions':[{'type':x.get('type'),'status':x.get('status'),'reason':x.get('reason')} for x in st.get('conditions',[])]}
+             'conditions':[{'type':x.get('type'),'status':x.get('status'),'reason':x.get('reason')} for x in (st.get('conditions') or [])]}
     policies=[{'name':p['metadata']['name'],'selector':p['spec'].get('podSelector',{}).get('matchLabels',{}),
-               'types':p['spec'].get('policyTypes',[]),'ingress':len(p['spec'].get('ingress',[])),
-               'egress':len(p['spec'].get('egress',[]))} for p in kind('NetworkPolicy')]
-    node_rows=[{'name':n['metadata']['name'],'ready':any(c.get('type')=='Ready' and c.get('status')=='True' for c in n.get('status',{}).get('conditions',[])),
+               'types':p['spec'].get('policyTypes',[]),'ingress':len(p['spec'].get('ingress') or []),
+               'egress':len(p['spec'].get('egress') or [])} for p in kind('NetworkPolicy')]
+    node_rows=[{'name':n['metadata']['name'],'ready':any(c.get('type')=='Ready' and c.get('status')=='True' for c in (n.get('status',{}).get('conditions') or [])),
                 'version':n.get('status',{}).get('nodeInfo',{}).get('kubeletVersion'),
                 'cpu':n.get('status',{}).get('allocatable',{}).get('cpu'),
                 'memory':n.get('status',{}).get('allocatable',{}).get('memory')} for n in nodes.get('items',[])]
@@ -184,7 +184,7 @@ class Console:
                 external=resource_json('get','externalsecret','inventory-credentials')
                 store=resource_json('get','secretstore','dispatch-bao')
                 def ready(o):
-                    return next((c.get('status') for c in o.get('status',{}).get('conditions',[]) if c.get('type')=='Ready'),'Unknown')
+                    return next((c.get('status') for c in (o.get('status',{}).get('conditions') or []) if c.get('type')=='Ready'),'Unknown')
                 # No Secret objects or raw CRs enter the console snapshot.
                 data['external_secrets'].update(store_ready=ready(store),sync_ready=ready(external),
                     refresh_time=external.get('status',{}).get('refreshTime'),provider='OpenBao / KV v2',
