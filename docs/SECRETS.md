@@ -18,7 +18,7 @@ In a fresh clone:
     python3 scripts/lab.py up --external-secrets
     python3 scripts/operator_console.py
 
-If Docker requires sudo on Linux, put --linux-sudo before every lab command and on the console launcher. OpenSSL is required. Open the private session URL printed by the console. The startup checks CoreDNS and metrics-server before deployment and reports unavailable dependencies without changing the host network.
+If Docker requires sudo on Linux, put --linux-sudo before every lab command and on the console launcher. OpenSSL is required. Open the private session URL printed by the console. The startup checks CoreDNS and metrics-server before deployment and reports unavailable dependencies without changing the host network. Public OpenBao/ESO image pulls and the OpenBao patch build use fresh private credential-free CLI configs inside the ignored lab directory, with the explicitly selected local Unix Docker endpoint. Existing Docker credentials and contexts are not changed. The normal context lookup remains read-only. Registry failures fail closed, without falling back to cached or unreviewed images.
 
 In **External secrets**, run the identity experiment, then rotate the credential. Alternatively stop the console before CLI mutations:
 

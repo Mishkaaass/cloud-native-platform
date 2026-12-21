@@ -58,14 +58,14 @@ class ExternalSecretsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with mock.patch.object(ext,"image_ref",return_value=ext.BAO) as upstream, \
-                 mock.patch.object(ext.lab,"hostcmd") as docker, \
+                 mock.patch.object(ext,"public_registry") as docker, \
                  mock.patch.object(ext.lab,"run") as config_scan, \
                  mock.patch.object(ext,"docker_json",return_value=[{"Id":image}]), \
                  mock.patch.object(ext,"scan_image") as scan:
                 self.assertEqual(ext.patched_bao_image(s,True,root),image)
                 upstream.assert_called_once_with(ext.BAO,False,root,"bao-base")
                 args,kwargs=docker.call_args
-                self.assertEqual(args,("docker","build","--pull","--no-cache","-t",s["repository"]+":openbao-patched","-"))
+                self.assertEqual(args,(root,"build","--pull","--no-cache","-t",s["repository"]+":openbao-patched","-"))
                 self.assertTrue(kwargs["stdin"].startswith("FROM "+ext.BAO+"\n"))
                 for package in ("busybox","busybox-binsh","ssl_client"):
                     self.assertIn(package+">=1.38.0-r12",kwargs["stdin"])
@@ -75,6 +75,35 @@ class ExternalSecretsTests(unittest.TestCase):
                 scan.side_effect=ext.lab.LabError("vulnerable runtime")
                 with self.assertRaisesRegex(ext.lab.LabError,"vulnerable runtime"):
                     ext.patched_bao_image(s,True,root)
+    def test_public_registry_isolates_auth_on_same_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);endpoint="unix:///var/run/docker.sock"
+            with mock.patch.object(ext.lab,"docker_endpoint",return_value=endpoint), mock.patch.object(ext.lab,"hostcmd") as docker:
+                ext.public_registry(root,"pull",ext.BAO,timeout=600)
+                ext.public_registry(root,"pull",ext.ESO,timeout=600)
+                configs=[]
+                for call,image in zip(docker.call_args_list,(ext.BAO,ext.ESO),strict=True):
+                    args=call.args;config=Path(args[2]);configs.append(config)
+                    self.assertEqual(args,("docker","--config",str(config),"--host",endpoint,"pull",image))
+                    self.assertEqual(call.kwargs,{"timeout":600})
+                    self.assertEqual(config.parent,root)
+                    self.assertEqual(config.stat().st_mode & 0o777,0o700)
+                    self.assertEqual((config/"config.json").stat().st_mode & 0o777,0o600)
+                    self.assertEqual(json.loads((config/"config.json").read_text()),{"auths":{"ghcr.io":{}}})
+                self.assertNotEqual(*configs)
+            with mock.patch.object(ext.lab,"docker_endpoint",side_effect=ext.lab.LabError("remote refused")),mock.patch.object(ext.lab,"hostcmd") as docker:
+                with self.assertRaisesRegex(ext.lab.LabError,"remote refused"):
+                    ext.public_registry(root,"pull",ext.BAO)
+                docker.assert_not_called()
+    def test_image_pull_failure_never_uses_cached_fallback(self):
+        with mock.patch.object(ext,"public_registry",side_effect=ext.lab.LabError("denied")) as pull,mock.patch.object(ext,"docker_json") as inspect:
+            with self.assertRaisesRegex(ext.lab.LabError,"denied"):
+                ext.image_ref(ext.BAO,False,Path("unused"),"bao-base")
+            pull.assert_called_once_with(Path("unused"),"pull",ext.BAO,timeout=600)
+            inspect.assert_not_called()
+            with self.assertRaisesRegex(ext.lab.LabError,"Unreviewed"):
+                ext.image_ref("ghcr.io/unreviewed/image:latest",False,Path("unused"),"unknown")
+            self.assertEqual(pull.call_count,1)
     def test_runtime_scan_preserves_both_security_gates(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);image="sha256:"+"a"*64;archive=root/"bao-image.tar"

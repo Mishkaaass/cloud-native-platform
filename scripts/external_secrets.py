@@ -7,10 +7,12 @@ import os
 import re
 import secrets
 import ssl
+import tempfile
 import urllib.error
 import urllib.request
 
 import lab
+from pathlib import Path
 from tools import checked, download
 
 BAO = "ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
@@ -156,8 +158,21 @@ def certificate(root):
     (c/"ca.key").unlink()
     private_write(c/"bao.hcl",CONFIG)
 
+def public_registry(root,*args,**kw):
+    """Use anonymous public GHCR access, on the already selected local engine.
+
+    A new private config per operation avoids stale host auth and credential
+    helpers. Buildx may write files as root, so retain this ignored lab-local
+    directory rather than deleting files with elevated privileges.
+    """
+    endpoint=lab.docker_endpoint()
+    config=tempfile.mkdtemp(prefix="public-registry-",dir=root)
+    private_write(Path(config)/"config.json",json.dumps({"auths":{"ghcr.io":{}}}))
+    return lab.hostcmd("docker","--config",config,"--host",endpoint,*args,**kw)
+
 def image_ref(image,scan,root,label):
-    lab.hostcmd("docker","pull",image,timeout=600)
+    if image not in (BAO,ESO):raise lab.LabError("Unreviewed public registry image")
+    public_registry(root,"pull",image,timeout=600)
     d=docker_json("image","inspect",image)[0]
     repo=image.split("@")[0].rsplit(":",1)[0]
     matches=[x for x in d.get("RepoDigests",[]) if re.fullmatch(re.escape(repo)+r"@sha256:[0-9a-f]{64}",x)]
@@ -188,7 +203,7 @@ def patched_bao_image(s,scan,root):
     tag=s["repository"]+":openbao-patched"
     # Text-only build context: no repository, .lab data, certificates or tokens.
     # Fresh signed Alpine packages; no cache reuse, no upstream fallback.
-    lab.hostcmd("docker","build","--pull","--no-cache","-t",tag,"-",stdin=dockerfile,timeout=600)
+    public_registry(root,"build","--pull","--no-cache","-t",tag,"-",stdin=dockerfile,timeout=600)
     details=docker_json("image","inspect",tag)
     if len(details)!=1 or not re.fullmatch(r"sha256:[0-9a-f]{64}",details[0].get("Id","")):
         raise lab.LabError("Unable to identify patched OpenBao image")

@@ -94,12 +94,16 @@ def image(s,version):return s['repository']+':'+version+'-'+s['source'][:16]
 def values(s,version='v1',canary=False,autoscale=True):
     return {'image':{'repository':s['repository'],'pullPolicy':'Never'},'stable':{'tag':version+'-'+s['source'][:16],'replicas':2},'canary':{'enabled':canary,'tag':'v2-'+s['source'][:16],'replicas':1},'inventory':{'tag':'v1-'+s['source'][:16]},'hpa':{'enabled':autoscale}}
 
-def local_docker():
+def docker_endpoint():
     machine()
     if os.environ.get('DOCKER_HOST') or os.environ.get('DOCKER_CONTEXT'):raise LabError('Unset DOCKER_HOST and DOCKER_CONTEXT; remote engines are refused')
     context=hostcmd('docker','context','show',capture=True,quiet=True).stdout.strip()
     endpoint=json.loads(hostcmd('docker','context','inspect',context,capture=True,quiet=True).stdout)[0]['Endpoints']['docker']['Host']
-    if not endpoint.startswith('unix://'):raise LabError('Only a local Unix Docker socket is supported (WSL2 on Windows)')
+    if not endpoint.startswith('unix:///'):raise LabError('Only a local Unix Docker socket is supported (WSL2 on Windows)')
+    return endpoint
+
+def local_docker():
+    docker_endpoint()
     hostcmd('docker','info','--format','{{.OSType}} {{.Architecture}} {{.MemTotal}}')
 
 def doctor():

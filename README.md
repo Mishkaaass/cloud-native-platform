@@ -204,14 +204,21 @@ For Linux sudo mode use `python3 scripts/lab.py --linux-sudo up`. This mode does
 <details>
 <summary><strong>Troubleshooting — registry access, prerequisites or startup failure</strong></summary>
 
-First-time downloads require approved access to GitHub, GHCR, Docker Hub, the tool release endpoints and Alpine package repositories. If a registry denies access, check the exact public image before attempting another full startup:
+First-time downloads require approved access to GitHub, GHCR, Docker Hub, the tool release endpoints and Alpine package repositories. The external-secret launcher uses an isolated, credential-free Docker CLI configuration for its two public GHCR image pulls and the patched OpenBao build, on the same validated local Unix engine. It does not read, log out, delete or rewrite your existing registry credentials for those operations. If a registry denies access, check the exact public image before attempting another full startup:
 
 ```bash
 docker pull ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
 docker pull ghcr.io/external-secrets/external-secrets:v3.0.0
 ```
 
-Use `sudo docker pull` only if your chosen Linux path requires it. These pulls may also be used as an optional preflight **before** creating a cluster. The launcher still verifies the actual runtime images and uses its patched OpenBao derivative.
+Use `sudo docker pull` only if your chosen Linux path requires it. If the normal public pull is denied, compare with an isolated configuration (without logging out or modifying your account):
+
+```bash
+CFG="$(mktemp -d)"
+docker --config "$CFG" pull ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+```
+
+For the Linux sudo path, add `sudo` before `docker`. This diagnostic uses the default local socket; only use it if that is the intended engine. The launcher itself preserves the selected local socket. These pulls are optional preflight checks **before** creating a cluster. The launcher still verifies the actual runtime images and uses its patched OpenBao derivative.
 
 A denial or timeout is a blocker to diagnose, not a reason to bypass registry controls, change corporate DNS, disable TLS or use an unreviewed image. If startup has already created a lab, run `python3 scripts/lab.py status` (or the matching sudo variant) in that checkout. Retain the failure output and use the [ownership-checked cleanup instructions](#cleanup) only when you explicitly decide to remove that lab. Never use global Docker prune.
 

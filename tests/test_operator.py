@@ -24,6 +24,14 @@ class OperatorTests(unittest.TestCase):
     def test_remote_engine_rejected(self):
         with mock.patch.dict('os.environ',{'DOCKER_HOST':'tcp://example.com:2375'}):
             with self.assertRaises(lab.LabError):lab.local_docker()
+    def test_docker_endpoint_keeps_selected_socket_and_refuses_remote(self):
+        for endpoint in ('unix:///var/run/docker.sock','unix:///home/user/.docker/desktop/docker.sock','tcp://remote.example:2375','ssh://remote.example'):
+            with mock.patch.dict('os.environ',{},clear=True),mock.patch.object(lab,'machine'),mock.patch.object(lab,'hostcmd',side_effect=[mock.Mock(stdout='local'),mock.Mock(stdout=json.dumps([{'Endpoints':{'docker':{'Host':endpoint}}}]))]):
+                if endpoint.startswith('unix:///'):
+                    self.assertEqual(lab.docker_endpoint(),endpoint)
+                else:
+                    with self.assertRaisesRegex(lab.LabError,'local Unix Docker socket'):
+                        lab.docker_endpoint()
     def test_gitops_ownership(self):
         with self.assertRaises(lab.LabError):lab.upgrade(dict(self.s,mode='gitops'))
     def test_down_requires_consent(self):
