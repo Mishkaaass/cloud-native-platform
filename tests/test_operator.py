@@ -34,6 +34,25 @@ class OperatorTests(unittest.TestCase):
                         lab.docker_endpoint()
     def test_gitops_ownership(self):
         with self.assertRaises(lab.LabError):lab.upgrade(dict(self.s,mode='gitops'))
+    def test_argo_readiness_failure_remains_blocking(self):
+        s=dict(self.s,mode='gitops')
+        error=lab.LabError('rollout failed')
+        with mock.patch.object(lab,'kub',side_effect=[None,None,error]) as kub,mock.patch.object(lab,'argo_diagnostics',side_effect=lab.LabError('diagnostic unavailable')) as diagnostics:
+            with self.assertRaisesRegex(lab.LabError,'rollout failed'):lab.wait_argo_ready(s)
+            diagnostics.assert_called_once_with(s)
+            self.assertEqual(kub.call_count,3)
+            self.assertEqual(kub.call_args.args,('rollout','status','deployment/argocd-redis','--timeout=300s'))
+            self.assertEqual(kub.call_args.kwargs,{'s':s,'namespace':'argocd','timeout':330})
+    def test_argo_diagnostics_uses_owned_namespace_only(self):
+        s=dict(self.s,mode='gitops')
+        with mock.patch.object(lab,'scope',return_value=s),mock.patch.object(lab,'kub') as kub:
+            lab.argo_diagnostics(s)
+            self.assertEqual(kub.call_args_list,[
+                mock.call('get','pods,deploy,statefulset','-o','wide',s=s,namespace='argocd',check=False,timeout=30),
+                mock.call('get','events','--sort-by=.lastTimestamp',s=s,namespace='argocd',check=False,timeout=30)])
+        with mock.patch.object(lab,'scope',return_value=dict(s,uid='other')),mock.patch.object(lab,'kub') as kub:
+            with self.assertRaisesRegex(lab.LabError,'ownership mismatch'):lab.argo_diagnostics(s)
+            kub.assert_not_called()
     def test_down_requires_consent(self):
         with self.assertRaises(lab.LabError):lab.down(False)
     def test_job_has_no_secret_and_no_api_token(self):

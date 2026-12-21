@@ -121,6 +121,29 @@ def upgrade(s,version='v1',canary=False,autoscale=True,timeout='180s',check=True
     v=LAB/'values.json';v.write_text(json.dumps(values(s,version,canary,autoscale),indent=2))
     return helm('upgrade','--install','platform',CHART,'-f',v,'--atomic','--wait','--timeout',timeout,check=check,timeout=600)
 
+def argo_diagnostics(s):
+    # Query only the owned namespace's workload status/events. Do not fetch
+    # Secrets, configuration contents, controller logs or credentials.
+    owned=scope()
+    if owned['cluster']!=s['cluster'] or owned['uid']!=s['uid'] or owned['mode']!='gitops':
+        raise LabError('Argo diagnostic ownership mismatch')
+    for args in [('get','pods,deploy,statefulset','-o','wide'),
+                 ('get','events','--sort-by=.lastTimestamp')]:
+        try:kub(*args,s=owned,namespace='argocd',check=False,timeout=30)
+        except (LabError,OSError,subprocess.SubprocessError) as exc:
+            print('Argo diagnostic unavailable: '+type(exc).__name__,flush=True)
+
+def wait_argo_ready(s):
+    for resource in ('deployment/argocd-server','deployment/argocd-repo-server',
+                     'deployment/argocd-redis','statefulset/argocd-application-controller'):
+        try:kub('rollout','status',resource,'--timeout=300s',s=s,namespace='argocd',timeout=330)
+        except (LabError,OSError,subprocess.SubprocessError):
+            print('Argo readiness failed for '+resource+'; collecting owned namespace diagnostics',flush=True)
+            try:argo_diagnostics(s)
+            except (LabError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                print('Argo diagnostic unavailable: '+type(exc).__name__,flush=True)
+            raise
+
 def argo_install(s):
     # Commit and Git blob identity, not a mutable branch or curl|sh.
     data=download(f'https://raw.githubusercontent.com/argoproj/argo-cd/{ARGO_COMMIT}/manifests/install.yaml',5*1024*1024)
@@ -129,9 +152,7 @@ def argo_install(s):
     manifest=LAB/'argocd-install.yaml';manifest.write_bytes(data)
     apply(namespace('argocd'),s=s)
     kub('apply','--server-side','-f',manifest,s=s,namespace='argocd',timeout=300)
-    for d in ('argocd-server','argocd-repo-server','argocd-redis'):
-        kub('rollout','status','deployment/'+d,'--timeout=300s',s=s,namespace='argocd',timeout=330)
-    kub('rollout','status','statefulset/argocd-application-controller','--timeout=300s',s=s,namespace='argocd',timeout=330)
+    wait_argo_ready(s)
     project={'apiVersion':'argoproj.io/v1alpha1','kind':'AppProject','metadata':{'name':'dispatch','namespace':'argocd'},'spec':{'sourceRepos':[REPO],'destinations':[{'server':'https://kubernetes.default.svc','namespace':NS}],'clusterResourceWhitelist':[],'namespaceResourceWhitelist':[{'group':g,'kind':k} for g,k in [('apps','Deployment'),('','Service'),('','ServiceAccount'),('autoscaling','HorizontalPodAutoscaler'),('networking.k8s.io','NetworkPolicy')]]}}
     app={'apiVersion':'argoproj.io/v1alpha1','kind':'Application','metadata':{'name':'platform','namespace':'argocd'},'spec':{'project':'dispatch','source':{'repoURL':REPO,'targetRevision':s['revision'],'path':'charts/platform','helm':{'releaseName':'platform','valuesObject':values(s)}},'destination':{'server':'https://kubernetes.default.svc','namespace':NS},'ignoreDifferences':[{'group':'apps','kind':'Deployment','name':'gateway-stable','jsonPointers':['/spec/replicas']}],'syncPolicy':{'automated':{'prune':True,'selfHeal':True,'allowEmpty':False},'syncOptions':['RespectIgnoreDifferences=true'],'retry':{'limit':3,'backoff':{'duration':'5s','factor':2,'maxDuration':'30s'}}}}}
     apply(project,s=s,namespace='argocd');apply(app,s=s,namespace='argocd')
