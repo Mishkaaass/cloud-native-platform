@@ -104,6 +104,39 @@ class ExternalSecretsTests(unittest.TestCase):
             with self.assertRaisesRegex(ext.lab.LabError,"Unreviewed"):
                 ext.image_ref("ghcr.io/unreviewed/image:latest",False,Path("unused"),"unknown")
             self.assertEqual(pull.call_count,1)
+    def test_rotation_waits_for_actual_data_plane_before_challenge(self):
+        s={"cluster":"cnlab-0123456789ab"}
+        identity=("service","pod","10.43.0.1","10.42.0.1")
+        names=["gateway-a","gateway-b"]
+        with mock.patch.object(ext.lab,"kub") as kub,mock.patch.object(ext.lab,"wait_endpoints") as endpoints,mock.patch.object(ext.lab,"inventory_identity",return_value=identity),mock.patch.object(ext,"gateways",return_value=names),mock.patch.object(ext.lab,"job") as job:
+            calls=mock.Mock()
+            calls.attach_mock(kub,"kub");calls.attach_mock(endpoints,"endpoints");calls.attach_mock(job,"job")
+            ext.restart_workloads(s)
+            self.assertEqual(calls.mock_calls,[
+                mock.call.kub("rollout","restart","deployment/inventory",s=s),
+                mock.call.kub("rollout","status","deployment/inventory","--timeout=180s",s=s,timeout=200),
+                mock.call.kub("rollout","restart","deployment/gateway-stable",s=s),
+                mock.call.kub("rollout","status","deployment/gateway-stable","--timeout=180s",s=s,timeout=200),
+                mock.call.endpoints("inventory",exact=1),
+                mock.call.endpoints("gateway",minimum=2),
+                mock.call.kub("exec","gateway-a","--","/platform","network-control",*identity[2:],s=s,timeout=90),
+                mock.call.kub("exec","gateway-b","--","/platform","network-control",*identity[2:],s=s,timeout=90),
+                mock.call.job(s,["await-http","http://gateway:8080/api/catalog"],90)])
+            job.side_effect=ext.lab.LabError("data plane unavailable")
+            with self.assertRaisesRegex(ext.lab.LabError,"data plane unavailable"):ext.restart_workloads(s)
+    def test_credential_challenge_every_gateway_and_fail_closed(self):
+        s={};value="synthetic-credential-not-to-print";names=["gateway-a","gateway-b"]
+        with mock.patch.object(ext,"gateways",return_value=names),mock.patch.object(ext.lab,"kub",return_value=mock.Mock(returncode=0)) as kub:
+            ext.auth_probe(s,value,401)
+            self.assertEqual(kub.call_args_list,[mock.call("exec","-i",pod,"--","/platform","credential-check","401",s=s,stdin=value,capture=True,quiet=True,check=False,timeout=20) for pod in names])
+            kub.reset_mock()
+            kub.return_value=mock.Mock(returncode=1,stderr="2026/12/21 11:25:39 credential challenge returned HTTP 200; expected 401\n"+value,stdout=value)
+            with self.assertRaisesRegex(ext.lab.LabError,"HTTP 200 instead of 401") as error:ext.auth_probe(s,value,401)
+            self.assertNotIn(value,str(error.exception))
+            self.assertEqual(kub.call_count,1)
+            kub.return_value=mock.Mock(returncode=1,stderr=value,stdout=value)
+            with self.assertRaisesRegex(ext.lab.LabError,"execution failed") as error:ext.auth_probe(s,value,200)
+            self.assertNotIn(value,str(error.exception))
     def test_runtime_scan_preserves_both_security_gates(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);image="sha256:"+"a"*64;archive=root/"bao-image.tar"

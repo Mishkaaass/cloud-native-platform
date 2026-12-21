@@ -20,6 +20,13 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn('synthetic-secret-value',serialized)
         self.assertEqual(out['secret_refs'],[{'workload':'gateway-stable','variable':'TOKEN','name':'inventory-credentials','key':'token'}])
         self.assertIsNone(out['hpa'])
+    def test_hpa_metrics_can_be_missing_null_or_zero(self):
+        hpa={"kind":"HorizontalPodAutoscaler","metadata":{"name":"gateway-stable"},"spec":{"metrics":[{"resource":{"name":"cpu","target":{"averageUtilization":50}}}],"minReplicas":2,"maxReplicas":5}}
+        for status,expected in (({},None),({"currentMetrics":None,"conditions":None},None),({"currentMetrics":[]},None),({"currentMetrics":[{"resource":{"name":"cpu","current":{"averageUtilization":0}}}]},0),({"currentMetrics":[{"resource":{"name":"cpu","current":{"averageUtilization":77}}}]},77)):
+            with self.subTest(status=status):
+                data=oc.status_summary({"items":[dict(hpa,status=status)]},{},{},"helm",None,[],None)
+                self.assertEqual(data["hpa"]["cpu"],expected)
+                self.assertEqual(data["hpa"]["target"],50)
     def test_evidence_is_exact(self):
         self.assertEqual(oc.extract_evidence('completed=3892 failed=12\n'),('load',{'completed':3892,'failed':12}))
         self.assertEqual(oc.extract_evidence('{"requests":3,"releases":{"v1":2,"v2":1},"pods":{"a":2,"b":1}}')[1]['requests'],3)

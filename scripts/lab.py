@@ -210,15 +210,15 @@ def service_endpoints(service,minimum=1,exact=None):
     if not selector:return False
     labels=','.join(f'{key}={value}' for key,value in sorted(selector.items()))
     pods=obj('get','pods','-l',labels)['items']
-    expected={p['metadata']['uid'] for p in pods if not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))}
+    expected={p['metadata']['uid'] for p in pods if not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in (p.get('status',{}).get('conditions') or []))}
     slices=obj('get','endpointslices','-l','kubernetes.io/service-name='+service)['items']
     actual=set()
     for sl in slices:
-        for e in sl.get('endpoints',[]):
+        for e in (sl.get('endpoints') or []):
             conditions=e.get('conditions',{})
             if conditions.get('ready') is not True or conditions.get('terminating') is True:continue
             ref=e.get('targetRef',{})
-            if ref.get('kind')!='Pod' or not ref.get('uid') or not any(x.get('name')=='http' and x.get('port')==8080 and x.get('protocol','TCP')=='TCP' for x in sl.get('ports',[])):
+            if ref.get('kind')!='Pod' or not ref.get('uid') or not any(x.get('name')=='http' and x.get('port')==8080 and x.get('protocol','TCP')=='TCP' for x in (sl.get('ports') or [])):
                 return False
             actual.add(ref['uid'])
     return len(expected)>=minimum and (exact is None or len(expected)==exact) and actual==expected
@@ -250,7 +250,7 @@ def sample(s,count=40):
     return json.loads(job(s,['sample','http://gateway:8080/api/status',str(count)],120))
 
 def pod_ready(p):
-    return not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[]))
+    return not p['metadata'].get('deletionTimestamp') and p.get('status',{}).get('phase')=='Running' and any(c.get('type')=='Ready' and c.get('status')=='True' for c in (p.get('status',{}).get('conditions') or []))
 
 def inventory_identity():
     if not service_endpoints('inventory',exact=1):raise LabError('Inventory endpoints not converged')
