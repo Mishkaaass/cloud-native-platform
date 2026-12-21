@@ -415,6 +415,12 @@ func main() {
 		} else if err = awaitHTTP(args[1]); err == nil {
 			fmt.Println("PASS: three consecutive HTTP 200 readiness responses")
 		}
+	case "credential-check":
+		if len(args) != 2 {
+			err = errors.New("credential-check STATUS (credential on stdin)")
+		} else {
+			err = credentialCheck(number(args[1]))
+		}
 	case "network-control", "network-check":
 		if len(args) != 3 {
 			err = errors.New("network-control|network-check SERVICE_IP POD_IP")

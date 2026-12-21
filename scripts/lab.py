@@ -139,10 +139,12 @@ def argo_install(s):
 
 def up(args):
     doctor()
+    if args.external_secrets and (args.mode!='helm' or not shutil.which('openssl') or os.getuid()==0):
+        raise LabError('--external-secrets requires a fresh Helm lab, OpenSSL and a non-root user')
     if args.scan and SUDO:raise LabError('--scan is supported with non-sudo Docker')
     if STATE.exists() or KUBE.exists():raise LabError('Existing lab state; use status or down --yes. No automatic replacement.')
     LAB.mkdir(mode=0o700,parents=True,exist_ok=True)
-    s={'cluster':'cnlab-'+secrets.token_hex(6),'source':digest_source(),'sudo':SUDO,'mode':args.mode,'repository':'cloud-native-platform-'+secrets.token_hex(4)}
+    s={'cluster':'cnlab-'+secrets.token_hex(6),'source':digest_source(),'sudo':SUDO,'mode':args.mode,'repository':'cloud-native-platform-'+secrets.token_hex(4),'external_secrets':args.external_secrets}
     if args.mode=='gitops':
         if run(['git','status','--porcelain'],capture=True).stdout.strip():raise LabError('GitOps requires a clean Git checkout')
         revision=run(['git','rev-parse','HEAD'],capture=True).stdout.strip()
@@ -162,7 +164,7 @@ def up(args):
             run(['trivy','image','--input',archive,'--scanners','vuln','--severity','HIGH','--ignore-unfixed','--exit-code','1'],timeout=300)
             archive.unlink()
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    hostcmd('k3d','cluster','create',s['cluster'],'--image',K3S,'--servers','1','--agents','1','--api-port',f'127.0.0.1:{port}','--kubeconfig-update-default=false','--kubeconfig-switch-context=false','--k3s-arg','--disable=traefik,servicelb@server:*','--wait','--timeout','180s',timeout=300)
+    hostcmd('k3d','cluster','create',s['cluster'],'--image',K3S,'--servers','1','--agents','1','--api-port',f'127.0.0.1:{port}','--kubeconfig-update-default=false','--kubeconfig-switch-context=false','--k3s-arg','--disable=traefik,servicelb@server:*','--k3s-arg','--secrets-encryption@server:*','--wait','--timeout','180s',timeout=300)
     config=hostcmd('k3d','kubeconfig','get',s['cluster'],capture=True,quiet=True).stdout
     fd=os.open(KUBE,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,'w') as out:out.write(config)
@@ -172,9 +174,21 @@ def up(args):
     s['uid']=obj('get','namespace','kube-system',s=s)['metadata']['uid'];save(s)
     apply(namespace(NS,True),s=s)
     apply({'apiVersion':'v1','kind':'ConfigMap','metadata':{'name':'lab-owner','namespace':NS},'data':{'cluster':s['cluster']}},s=s)
-    # Generate a fresh shared token. Never print it, persist it in Git, or expose it to probes.
-    kub('create','-f','-',s=s,stdin=json.dumps({'apiVersion':'v1','kind':'Secret','metadata':{'name':'inventory-credentials','namespace':NS},'type':'Opaque','stringData':{'token':secrets.token_urlsafe(48)}}),capture=True,quiet=True)
     scope()
+    for system_deployment in ('coredns','metrics-server'):
+        try:
+            wait('system deployment '+system_deployment,lambda:obj('get','deployment',system_deployment,s=s,namespace='kube-system'),90,2)
+            kub('rollout','status','deployment/'+system_deployment,'--timeout=180s',s=s,namespace='kube-system',timeout=200)
+        except LabError:
+            kub('get','pods','-o','wide',s=s,namespace='kube-system',check=False)
+            kub('get','events','--sort-by=.lastTimestamp',s=s,namespace='kube-system',check=False)
+            raise LabError('Cluster system dependency unavailable. Check image availability and approved network access; no host settings changed.')
+    if s['external_secrets']:
+        import external_secrets
+        external_secrets.bootstrap(s,args.scan)
+    else:
+        # Core/GitOps only; external mode never falls back to an internal source.
+        kub('create','-f','-',s=s,stdin=json.dumps({'apiVersion':'v1','kind':'Secret','metadata':{'name':'inventory-credentials','namespace':NS},'type':'Opaque','stringData':{'token':secrets.token_urlsafe(48)}}),capture=True,quiet=True)
     hostcmd('k3d','image','import','--cluster',s['cluster'],*[image(s,v) for v in ('v1','v2','broken')],timeout=300)
     if args.mode=='helm':upgrade(s)
     else:argo_install(s)
@@ -360,7 +374,11 @@ def status():
 
 def down(yes):
     if not yes:raise LabError('down deletes only this isolated lab; add --yes to authorize')
-    s=scope(require_source=False);local_docker();hostcmd('k3d','cluster','delete',s['cluster'],timeout=300)
+    s=scope(require_source=False);local_docker()
+    if s.get('external_secrets'):
+        import external_secrets
+        external_secrets.remove(s)
+    hostcmd('k3d','cluster','delete',s['cluster'],timeout=300)
     # Keep evidence and host images. Remove only the now-invalid generated credentials/state.
     KUBE.unlink();STATE.unlink();print('Deleted owned cluster; host images and unrelated Docker resources retained')
 
@@ -368,8 +386,8 @@ def main():
     global SUDO
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--linux-sudo',action='store_true',help='sudo only Docker and k3d; same option for every lab command');sub=p.add_subparsers(dest='action',required=True)
-    sub.add_parser('doctor');u=sub.add_parser('up');u.add_argument('--mode',choices=['helm','gitops'],default='helm');u.add_argument('--scan',action='store_true')
-    for a in ('check','status','recovery','scale','canary','rollback','gitops-drill','acceptance'):sub.add_parser(a)
+    sub.add_parser('doctor');u=sub.add_parser('up');u.add_argument('--mode',choices=['helm','gitops'],default='helm');u.add_argument('--scan',action='store_true');u.add_argument('--external-secrets',action='store_true',help='new Helm lab with external OpenBao and ESO')
+    for a in ('check','status','recovery','scale','canary','rollback','gitops-drill','acceptance','secret-verify','secret-rotate','secret-reconcile'):sub.add_parser(a)
     browser=sub.add_parser('open');browser.add_argument('--port',type=int,default=0,help='0 selects a free loopback port; see forwarding output')
     d=sub.add_parser('down');d.add_argument('--yes',action='store_true');args=p.parse_args();SUDO=args.linux_sudo
     if SUDO and sys.platform!='linux':raise LabError('--linux-sudo is Linux only')
@@ -379,9 +397,18 @@ def main():
     elif args.action=='open':
         if not 0<=args.port<=65535:raise LabError('Port must be 0-65535')
         scope();print('Use the loopback URL in the forwarding output (Ctrl+C stops only the tunnel)',flush=True);kub('port-forward','--address','127.0.0.1','svc/gateway',f'{args.port if args.port else ""}:8080',timeout=None)
-    elif args.action=='acceptance':check();recovery();scale();canary();rollback();check();print('PASS: complete Helm lab acceptance')
+    elif args.action.startswith('secret-'):
+        import external_secrets
+        {'secret-verify':external_secrets.verify,'secret-rotate':external_secrets.rotate,'secret-reconcile':external_secrets.reconcile}[args.action]()
+    elif args.action=='acceptance':
+        check();recovery();scale();canary();rollback();check()
+        if scope().get('external_secrets'):
+            import external_secrets
+            external_secrets.verify();external_secrets.rotate()
+        print('PASS: complete Helm lab acceptance')
     else: {'check':check,'status':status,'recovery':recovery,'scale':scale,'canary':canary,'rollback':rollback,'gitops-drill':gitops_drill}[args.action]()
 
 if __name__=='__main__':
+    sys.modules['lab']=sys.modules[__name__]
     try:main()
-    except (LabError,OSError,ValueError,subprocess.TimeoutExpired) as e: print(f'ERROR: {e}',file=sys.stderr);sys.exit(1)
+    except (LabError,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as e: print(f'ERROR: {e}',file=sys.stderr);sys.exit(1)

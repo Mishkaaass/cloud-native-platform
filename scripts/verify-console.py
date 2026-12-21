@@ -32,7 +32,7 @@ def main():
     out=lab.LAB/'console-evidence';out.mkdir(mode=0o700,exist_ok=True)
     evidence=Path(tempfile.mkdtemp(prefix='run-',dir=out))
     result={'source_commit':lab.run(['git','rev-parse','HEAD'],capture=True,quiet=True).stdout.strip(),
-            'source_digest':console.owned['source'],'mode':mode,'operations':[],'screenshots':[]}
+            'source_digest':console.owned['source'],'mode':mode,'external_secrets':bool(console.owned.get('external_secrets')),'operations':[],'screenshots':[]}
     def screenshot(page,name):
         path=evidence/name
         page.screenshot(path=str(path),full_page=True,animations='disabled')
@@ -76,6 +76,14 @@ def main():
                     expect(page.locator('#secrets')).to_contain_text('inventory-credentials')
                     assert len(actual['secret_refs'])>=2
                     screenshot(page,'network.png')
+                    page.locator('[data-page="vault"]').click()
+                    if console.owned.get('external_secrets'):
+                        expect(page.locator('#vault-facts')).to_contain_text('OpenBao / KV v2')
+                        expect(page.locator('#vault-facts')).to_contain_text('True')
+                        expect(page.locator('section[data-view="vault"] [data-run="secret-rotate"]')).to_be_enabled(timeout=60000)
+                    else:
+                        expect(page.locator('section[data-view="vault"] [data-run="secret-rotate"]')).to_be_disabled()
+                    screenshot(page,'external-secrets.png')
                     page.locator('[data-page="delivery"]').click()
                     if mode=='helm':
                         expect(page.locator('#delivery-title')).to_have_text('Helm release history')
@@ -119,13 +127,20 @@ def main():
                         logs='\n'.join(final['logs'])
                         expected={'check':'PASS: authenticated catalog','recovery':'PASS: Deployment replaced',
                                   'scale':'PASS: automatic scale-in','canary':'PASS: promoted real v2',
-                                  'rollback':'PASS: real readiness failure','gitops-drill':'PASS: Argo CD self-healed'}[action]
+                                  'rollback':'PASS: real readiness failure','gitops-drill':'PASS: Argo CD self-healed',
+                                  'secret-verify':'PASS: external secret boundary','secret-rotate':'PASS: external secret rotated'}[action]
                         assert expected in logs,action
                         if action=='scale':assert final['evidence']['load']['completed']>0
                         if action=='canary':assert any(set(s['releases'])=={'v1','v2'} for s in final['evidence']['samples'])
+                        if action=='secret-rotate':
+                            rotation=final['evidence']['secret_rotation']
+                            assert rotation['old_http']==401 and rotation['new_http']==200 and rotation['to_version']==rotation['from_version']+1 and rotation['audit_reads']>0
+                            expect(page.locator('#rotation-facts')).to_contain_text('HTTP 200 / 401')
+                            screenshot(page,'secret-rotation.png')
                         result['operations'].append({'action':action,'exit_code':0,'evidence':final['evidence']})
                         print('PASS: browser initiated actual '+action+' experiment',flush=True)
                     sequence=[('check','network'),('recovery','workloads'),('scale','overview'),('canary','delivery'),('rollback','delivery'),('check','network')] if mode=='helm' else [('gitops-drill','delivery')]
+                    if console.owned.get('external_secrets'):sequence=[('secret-verify','vault'),('secret-rotate','vault')]+sequence
                     for action,view in sequence:run(action,view)
                     page.locator('[data-page="workshop"]').click()
                     expect(page.locator('#missions')).to_contain_text('Last result: PASSED')
