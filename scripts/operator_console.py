@@ -5,6 +5,7 @@ import fcntl
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -100,6 +101,22 @@ def status_summary(resources,nodes,events,mode,revision,history,argo):
             'events':sorted(event_rows,key=lambda x:x['time'],reverse=True)[:35],
             'helm':history,'argo':argo}
 
+def extract_evidence(line):
+    """Use only actual structured probe output, not a predicted distribution."""
+    m=re.fullmatch(r'completed=(\d+) failed=(\d+)',line.strip())
+    if m:return 'load',{'completed':int(m.group(1)),'failed':int(m.group(2))}
+    if not line.startswith('{'):return None
+    try:
+        data=json.loads(line)
+        releases=data['releases'];pods=data['pods'];n=data['requests']
+        if type(n) is not int or not 1<=n<=200 or not isinstance(releases,dict) or not isinstance(pods,dict):
+            return None
+        if not releases or set(releases)-{'v1','v2','broken'} or not pods:return None
+        if any(type(v) is not int or v<=0 for v in [*releases.values(),*pods.values()]):return None
+        if sum(releases.values())!=n or sum(pods.values())!=n:return None
+        return 'samples',{'requests':n,'releases':releases,'pods':pods}
+    except (ValueError,KeyError,TypeError):return None
+
 class Console:
     def __init__(self):
         self.owned=lab.scope()
@@ -112,6 +129,7 @@ class Console:
         self.worker=None
         self.logs=deque(maxlen=250)
         self.results=[]
+        self.evidence={}
         self.closing=False
 
     def scope(self):
@@ -145,7 +163,7 @@ class Console:
     def operations(self):
         with self.guard:
             return {'current':dict(self.operation) if self.operation else None,
-                    'logs':list(self.logs),'results':[dict(x) for x in self.results],
+                    'logs':list(self.logs),'results':[dict(x) for x in self.results],'evidence':json.loads(json.dumps(self.evidence)),
                     'allowed':[k for k,v in DRILLS.items() if self.owned['mode'] in v[1]]}
 
     def start(self,action):
@@ -156,6 +174,7 @@ class Console:
                 raise RuntimeError('An operation is already running or console is closing')
             self.scope()
             self.logs.clear()
+            self.evidence={}
             self.operation={'id':secrets.token_hex(6),'action':action,'title':DRILLS[action][0],
                             'status':'running','started':utc(),'finished':None,'exit_code':None}
             self.worker=threading.Thread(target=self.execute,args=(action,),name='owned-lab-drill')
@@ -172,9 +191,17 @@ class Console:
             env=dict(os.environ,PYTHONUNBUFFERED='1')
             # Fixed argv, inherited local user privileges, no shell or browser-supplied arguments.
             with subprocess.Popen(command,cwd=lab.ROOT,env=env,stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT,text=True,errors='replace') as proc:
+                                  stderr=subprocess.STDOUT,text=True,errors='replace',start_new_session=True) as proc:
                 for line in proc.stdout:
-                    with self.guard:self.logs.append(line.rstrip()[:1800])
+                    with self.guard:
+                        self.logs.append(line.rstrip()[:1800])
+                        observed=extract_evidence(line)
+                        if observed:
+                            key,value=observed
+                            if key=='samples':
+                                self.evidence.setdefault('samples',[]).append(value)
+                                self.evidence['samples']=self.evidence['samples'][-12:]
+                            else:self.evidence[key]=value
                 rc=proc.wait()
             if rc==0:self.scope()
         except Exception as e:
@@ -195,6 +222,9 @@ class Console:
 class Handler(BaseHTTPRequestHandler):
     server_version='DispatchConsole/1'
     sys_version=''
+    def setup(self):
+        self.request.settimeout(15)
+        super().setup()
     def log_message(self,*args):pass
     def send(self,status,payload,content='application/json; charset=utf-8'):
         if isinstance(payload,dict):payload=json.dumps(payload,ensure_ascii=False).encode()
@@ -214,7 +244,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(403,{'error':'Loopback host required'});return False
         if self.headers.get('Origin') not in (None,self.server.origin):
             self.send(403,{'error':'Foreign origin refused'});return False
-        if mutation and self.headers.get('Origin')!=self.server.origin:
+        if mutation and (self.headers.get('Origin')!=self.server.origin or self.headers.get('Transfer-Encoding')):
             self.send(403,{'error':'Exact origin required'});return False
         if auth and not hmac.compare_digest(self.headers.get('X-Lab-Session','').encode(),self.server.console.token.encode()):
             self.send(403,{'error':'Local session required'});return False

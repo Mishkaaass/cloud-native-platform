@@ -73,10 +73,22 @@ function draw(){
  series('target','#ffc575');series('cpu','#5de3c0');if(!data.length){ctx.textAlign='center';ctx.fillStyle='#93a9bc';ctx.fillText('Waiting for real CPU metrics',w/2,h/2)}
 }
 function renderOperations(data){
- ops=data;const current=data.current;set('op-title',current?.title||'Operator session');set('op-status',current?.status.toUpperCase()||'IDLE');$('op-status').className='tag '+(current?.status==='passed'?'good':current?.status==='failed'?'bad':'');
+ const prior=JSON.stringify([ops?.allowed,ops?.results,ops?.current?.status]);ops=data;const current=data.current;$('op-status').dataset.operationId=current?.id||'';$('jump-operation').hidden=!current;$('jump-operation').textContent=current?current.action.toUpperCase()+' · '+current.status.toUpperCase():'OPERATION';set('op-title',current?.title||'Operator session');set('op-status',current?.status.toUpperCase()||'IDLE');$('op-status').className='tag '+(current?.status==='passed'?'good':current?.status==='failed'?'bad':'');
  set('op-help',current?(current.started+' · '+(current.finished||'Running real commands; keep the console open')):'Select an experiment. Commands run on this owned local lab only.');
  const log=$('op-log'),atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<35;log.textContent=data.logs.join('\n')||'No operation output yet.';if(atBottom)log.scrollTop=log.scrollHeight;
- renderMissions();actions();
+ const evidence=clear('op-evidence');
+ const load=data.evidence?.load;
+ if(load){const d=node('div',undefined,'evidence-card');d.append(node('span','REAL HTTP LOAD'),node('strong',load.completed.toLocaleString()+' completed'),node('small',load.failed.toLocaleString()+' failed'));evidence.append(d)}
+ for(const sample of (data.evidence?.samples||[]).slice(-3)){
+  const d=node('div',undefined,'evidence-card'),bar=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  bar.setAttribute('viewBox','0 0 100 8');bar.setAttribute('class','sample-bar');bar.setAttribute('role','img');bar.setAttribute('aria-label',JSON.stringify(sample.releases));
+  let offset=0;for(const [release,count] of Object.entries(sample.releases).sort()){
+   const segment=document.createElementNS('http://www.w3.org/2000/svg','rect'),width=count/sample.requests*100;
+   segment.setAttribute('x',String(offset));segment.setAttribute('y','0');segment.setAttribute('width',String(width));segment.setAttribute('height','8');segment.setAttribute('class','sample-'+release);bar.append(segment);offset+=width;
+  }
+  d.append(node('span','MEASURED SERVICE RESPONSES'),node('strong',sample.requests+' requests'),bar,node('small',Object.entries(sample.releases).map(([v,n])=>v+': '+(n/sample.requests*100).toFixed(1)+'%').join(' · ')));evidence.append(d);
+ }
+ if(prior!==JSON.stringify([ops?.allowed,ops?.results,ops?.current?.status]))renderMissions();actions();
 }
 async function refresh(){
  if(livePoll)return;livePoll=true;
@@ -93,4 +105,5 @@ document.addEventListener('click',async e=>{
  busy=true;actions();
  try{await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});await refreshOps();$('operation-panel').scrollIntoView({block:'start',behavior:'smooth'})}catch(err){alert(err.message)}finally{busy=false;actions()}
 });
+$('jump-operation').addEventListener('click',()=>$('operation-panel').scrollIntoView({block:'start',behavior:'smooth'}));
 renderMissions();if(!session){alert('Open the private session URL printed by the console launcher.');set('connection','NO SESSION')}else{refresh();refreshOps();setInterval(refresh,5000);setInterval(refreshOps,2000)}
