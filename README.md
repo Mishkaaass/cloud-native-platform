@@ -2,9 +2,9 @@
 
 # Cloud-Native Platform
 
-**Dispatch — a hands-on Kubernetes engineering lab**
+**Dispatch — a live Kubernetes platform engineering lab**
 
-One request. Two services. Real Pods, network boundaries, autoscaling and recoverable releases.
+Operate the cluster, not just the application. Real Pods, measured autoscaling, isolated networks, progressive delivery and recoverable releases.
 
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.37-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?style=flat-square&logo=go&logoColor=white)
@@ -38,6 +38,31 @@ The live interface displays the selected product, quantity, actual serving Pod i
 [Recorded browser evidence (JSON)](docs/evidence/browser-acceptance-50684388158.json) · [Original screenshots and evidence artifact](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684388158/artifacts/17389129665)
 
 The original GitHub Actions archive has limited retention. The checked-in receipt permanently records the actual Pod identities, results and original PNG SHA-256 values; it is not a simulated screenshot or a fresh current-source result.
+
+## Live operator console
+
+The main experience is the **local platform console**, not a second business application. It uses the existing isolated cluster and fixed operator commands. Live views show actual ready Nodes, Pods, Service endpoints, HPA CPU samples, events, policy objects, Secret references (never values), and Helm history or Argo CD status depending on ownership mode. Run the real experiments from the workshop; the console records their exit status and actual output, including measured traffic distribution and load counts.
+
+After the quick start below, launch from the same checkout:
+
+```bash
+python3 scripts/operator_console.py
+# Or, if the lab was created with sudo:
+# python3 scripts/operator_console.py --linux-sudo
+```
+
+Open the **private session URL printed in the terminal**. The console binds to an automatically selected loopback port, requires a random local session for API access, rejects foreign Host/Origin, and allows only one fixed drill at a time. Keep the URL private and the terminal open. Use either the console or CLI to mutate the lab, never both simultaneously. Closing the console retains the owned cluster; an in-flight drill is allowed to finish. No arbitrary shell, cloud apply, Secret values, external access or new in-cluster admin service is exposed.
+
+| View | Inspect or execute |
+| --- | --- |
+| Overview | Real node/pod counts, observed Service endpoints, sampled HPA CPU and desired replicas, cluster events |
+| Workloads | Actual Pod UIDs, images, placement, readiness and recovery |
+| Network & secrets | Live policies, endpoint membership, secret references; active isolation experiment |
+| Release & GitOps | Helm history, canary and rollback, or actual Argo sync/revision and drift repair in a separate GitOps lab |
+| Workshop | Guided experiments with real command output and session-scoped results |
+| Cloud foundation | Existing Terraform/EKS/IAM design and credential-free mock plan commands, not a live AWS cluster |
+
+The dashboard's topology is a configured request-path view based on current API observations, not a packet capture. CPU history is collected in the browser and missing metrics remain unavailable. The console does not claim external vault integration or cloud acceptance. Its browser verification is part of the required runtime gate; screenshots are collected from actual successful execution.
 
 ## Quick start
 
@@ -83,13 +108,13 @@ python3 scripts/lab.py --linux-sudo check
 
 Do not add broad socket permissions or run the whole launcher as root. `--scan` is intended for a non-sudo Docker CI runner.
 
-### 3. Open the application
+### 3. Open the existing workload (optional)
 
 ```bash
-python3 scripts/lab.py open
+python3 scripts/lab.py open --port 0
 ```
 
-Open **http://127.0.0.1:18080**. Select the headphones, quantity 2, and request a live quote. The returned release, Pod name, subtotal and shipping come from the application. Keep this terminal open; Ctrl+C stops only the tunnel.
+Open the **loopback URL printed by kubectl**. Port 0 chooses an available port; use `--port 18081` if you prefer a fixed available port. Select the headphones, quantity 2, and request a live quote. The returned release, Pod name, subtotal and shipping come from the application. Keep this terminal open; Ctrl+C stops only the tunnel.
 
 A Kubernetes port-forward is an administrative tunnel: it selects a backing Pod, not a per-request weighted load balancer. Use the in-cluster sampler for real Service distribution during canary testing. If the selected Pod disappears, restart the tunnel. No public Ingress, LoadBalancer or administrative web console is exposed.
 
@@ -209,7 +234,7 @@ The GitHub Actions workflow defines independent gates:
 - **Source and process tests:** Go vet, race detection, HTTP contract tests, independent real process tests and launcher safety tests.
 - **Helm and Terraform plan contracts:** Helm lint and template both configurations; initialize and validate the exact AWS provider version; run mock-provider Terraform plan assertions without credentials.
 - **Secrets and IaC security:** pinned Trivy scanner, secret scan and blocking HIGH/CRITICAL configuration scan.
-- **Real Kubernetes acceptance:** build and scan the three application images (all CRITICAL and fixable HIGH), start an isolated k3d cluster, verify actual browser requests and DOM responses from both releases, then execute the full workshop. No fake success or `continue-on-error` on acceptance.
+- **Real Kubernetes acceptance:** build and scan the three application images (all CRITICAL and fixable HIGH), start an isolated k3d cluster, verify actual browser requests and DOM responses from both releases, then execute the same full workshop through the authenticated browser console. No fake success or `continue-on-error` on acceptance.
 - **Argo CD GitOps reconciliation:** after publication to public main, a separate cluster reconciles the exact Git revision and self-heals actual drift.
 
 Local source verification:

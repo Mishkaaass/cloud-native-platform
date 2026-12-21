@@ -369,14 +369,16 @@ def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--linux-sudo',action='store_true',help='sudo only Docker and k3d; same option for every lab command');sub=p.add_subparsers(dest='action',required=True)
     sub.add_parser('doctor');u=sub.add_parser('up');u.add_argument('--mode',choices=['helm','gitops'],default='helm');u.add_argument('--scan',action='store_true')
-    for a in ('check','status','open','recovery','scale','canary','rollback','gitops-drill','acceptance'):sub.add_parser(a)
+    for a in ('check','status','recovery','scale','canary','rollback','gitops-drill','acceptance'):sub.add_parser(a)
+    browser=sub.add_parser('open');browser.add_argument('--port',type=int,default=0,help='0 selects a free loopback port; see forwarding output')
     d=sub.add_parser('down');d.add_argument('--yes',action='store_true');args=p.parse_args();SUDO=args.linux_sudo
     if SUDO and sys.platform!='linux':raise LabError('--linux-sudo is Linux only')
     if args.action=='doctor':doctor()
     elif args.action=='up':up(args)
     elif args.action=='down':down(args.yes)
     elif args.action=='open':
-        scope();print('Open http://127.0.0.1:18080 (Ctrl+C stops only the tunnel)',flush=True);kub('port-forward','--address','127.0.0.1','svc/gateway','18080:8080',timeout=None)
+        if not 0<=args.port<=65535:raise LabError('Port must be 0-65535')
+        scope();print('Use the loopback URL in the forwarding output (Ctrl+C stops only the tunnel)',flush=True);kub('port-forward','--address','127.0.0.1','svc/gateway',f'{args.port if args.port else ""}:8080',timeout=None)
     elif args.action=='acceptance':check();recovery();scale();canary();rollback();check();print('PASS: complete Helm lab acceptance')
     else: {'check':check,'status':status,'recovery':recovery,'scale':scale,'canary':canary,'rollback':rollback,'gitops-drill':gitops_drill}[args.action]()
 
