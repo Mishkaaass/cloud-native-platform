@@ -1,22 +1,42 @@
 <div align="center">
 
+<img src="docs/media/platform-hero.svg" width="100%" alt="Dispatch Cloud-Native Platform — conceptual animated architecture">
+
 # Cloud-Native Platform
 
 **Dispatch — a live Kubernetes platform engineering lab**
 
-Operate the cluster, not just the application. Real Pods, measured autoscaling, isolated networks, progressive delivery and recoverable releases.
+Operate the cluster, not just the application. Real Pods, measured autoscaling, external secrets, isolated networks, progressive delivery and recoverable releases.
 
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.37-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Helm](https://img.shields.io/badge/Helm-3-0F1689?style=flat-square&logo=helm&logoColor=white)
 ![Argo CD](https://img.shields.io/badge/Argo_CD-GitOps-EF7B4D?style=flat-square&logo=argo&logoColor=white)
 ![Terraform](https://img.shields.io/badge/Terraform-AWS_EKS-844FBA?style=flat-square&logo=terraform&logoColor=white)
+![OpenBao](https://img.shields.io/badge/OpenBao-2.7.4-44546A?style=flat-square)
+![ESO](https://img.shields.io/badge/External_Secrets-3.0.0-147D92?style=flat-square)
 
-[Run locally](#quick-start) · [Operator workshop](#operator-workshop) · [Architecture](#architecture) · [Verification](#verification) · [AWS deployment track](#from-local-kubernetes-to-aws-eks)
+[Quick start](#quick-start) · [Live console](#live-operator-console) · [External secrets](#external-secrets-workshop) · [Workshop](#operator-workshop) · [Architecture](#architecture) · [Verification](#verification) · [AWS](#from-local-kubernetes-to-aws-eks)
 
 </div>
 
 > **Verified engineering lab.** Real Kubernetes, HPA, canary, recovery and rollback passed in [run 50682708866](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50682708866). Exact-commit GitOps and self-healing passed on [main run 50684074303](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684074303). Real desktop/mobile browser acceptance and full Helm acceptance passed in [run 50684388158](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684388158). These are historical verified revisions; see the [release gates](docs/RELEASE.md) for the current source. No AWS resources have been provisioned.
+
+## Start here
+
+| Experience | What you operate |
+| --- | --- |
+| [Platform console](#live-operator-console) | Actual cluster state and guided failure experiments |
+| [External secrets](#external-secrets-workshop) | OpenBao, scoped ESO identity, rotation and audited access |
+| [Delivery workshop](#operator-workshop) | Autoscaling, canary, failed readiness, recovery |
+| [GitOps mode](#gitops-mode--argo-cd) | Separate exact-revision Argo CD cluster |
+| [AWS foundation](#from-local-kubernetes-to-aws-eks) | Private EKS, IAM, KMS and credential-free mock plans |
+
+**Original evidence:** [Hosted console screenshot archive](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50757388854/artifacts/17420211329) (limited retention) · [Stable workload release v1.0.0](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0).
+
+[<img src="https://github.com/Mishkaaass/cloud-native-platform/releases/download/v1.0.0/v1-1440.png" width="760" alt="Actual published Dispatch v1.0.0 workload capture">](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0)
+
+The header is conceptual artwork. The screenshot is the actual stable workload, not evidence of the new secret-management candidate. New code requires its own hosted and independent local acceptance before publication.
 
 ## Why this project exists
 
@@ -58,11 +78,12 @@ Open the **private session URL printed in the terminal**. The console binds to a
 | Overview | Real node/pod counts, observed Service endpoints, sampled HPA CPU and desired replicas, cluster events |
 | Workloads | Actual Pod UIDs, images, placement, readiness and recovery |
 | Network & secrets | Live policies, endpoint membership, secret references; active isolation experiment |
+| External secrets | Live ESO conditions; scoped identity, RBAC, bootstrap encryption and credential rotation in the external-secret lab |
 | Release & GitOps | Helm history, canary and rollback, or actual Argo sync/revision and drift repair in a separate GitOps lab |
 | Workshop | Guided experiments with real command output and session-scoped results |
 | Cloud foundation | Existing Terraform/EKS/IAM design and credential-free mock plan commands, not a live AWS cluster |
 
-The dashboard's topology is a configured request-path view based on current API observations, not a packet capture. CPU history is collected in the browser and missing metrics remain unavailable. The console does not claim external vault integration or cloud acceptance. Its browser verification is part of the required runtime gate; screenshots are collected from actual successful execution.
+The dashboard's topology is a configured request-path view based on current API observations, not a packet capture. CPU history is collected in the browser and missing metrics remain unavailable. The external-secret view distinguishes actual ESO conditions from successful drills. Core/GitOps mode does not claim external vault integration. No cloud acceptance is claimed. Its browser verification is part of the required runtime gate; screenshots are collected from actual successful execution.
 
 ## Quick start
 
@@ -76,7 +97,7 @@ The dashboard's topology is a configured request-path view based on current API 
 | macOS (Intel / Apple Silicon) | Docker Desktop running with Linux containers and a local Unix socket, Python 3.10+, Git |
 | Windows | WSL2 Ubuntu, Docker Desktop with WSL integration, Python 3.10+, Git **inside WSL2** |
 
-Recommended: 4 CPU cores, at least 8 GB available to Docker (more for Argo CD), 12 GB free disk, outbound HTTPS. macOS and WSL2 support are implementation targets, not verified acceptance platforms. On Windows keep the checkout in the WSL Linux filesystem. No native Windows or remote Docker engine support.
+Recommended: 4 CPU cores, at least 8 GB available to Docker (more for Argo CD and ESO), 16 GB free disk, approved outbound HTTPS. OpenSSL is required for the external-secret track. Do not change corporate DNS or network controls to obtain downloads. macOS and WSL2 support are implementation targets, not verified acceptance platforms. On Windows keep the checkout in the WSL Linux filesystem. No native Windows or remote Docker engine support.
 
 ```bash
 git clone https://github.com/Mishkaaass/cloud-native-platform.git
@@ -90,20 +111,21 @@ The tool installer downloads K3d v5.9.0, kubectl v1.37.4 and Helm v3.22.2 to `.l
 ### 2. Deploy and verify
 
 ```bash
-python3 scripts/lab.py up
+python3 scripts/lab.py up --external-secrets
 python3 scripts/lab.py check
-python3 scripts/lab.py status
+python3 scripts/operator_console.py
 ```
 
-The launcher builds three real application releases from source, creates one control-plane node and one worker node, imports the images, creates a random Secret outside Git, and deploys the Helm chart. `check` runs real in-cluster jobs, verifies the gateway can retrieve inventory, and requires that DNS resolution succeeds but a direct TCP connection to inventory from a probe is blocked.
+The launcher builds three real releases, creates one control-plane node and one worker node with Secret encryption, checks CoreDNS and metrics-server, starts OpenBao outside Kubernetes, installs scoped ESO, synchronizes the external credential and deploys Helm. For the minimal core lab without the external store, omit --external-secrets. Existing labs are not overwritten. `check` runs real in-cluster jobs, verifies the gateway can retrieve inventory, and requires that DNS resolution succeeds but a direct TCP connection to inventory from a probe is blocked.
 
 Linux users whose Docker socket requires sudo can use the following explicit alternative. Use the same flag on **every** subsequent lab command. Only Docker and k3d run via sudo; kubectl and Helm remain unprivileged.
 
 ```bash
 sudo -v
 python3 scripts/lab.py --linux-sudo doctor
-python3 scripts/lab.py --linux-sudo up
+python3 scripts/lab.py --linux-sudo up --external-secrets
 python3 scripts/lab.py --linux-sudo check
+python3 scripts/operator_console.py --linux-sudo
 ```
 
 Do not add broad socket permissions or run the whole launcher as root. `--scan` is intended for a non-sudo Docker CI runner.
@@ -118,6 +140,48 @@ Open the **loopback URL printed by kubectl**. Port 0 chooses an available port; 
 
 A Kubernetes port-forward is an administrative tunnel: it selects a backing Pod, not a per-request weighted load balancer. Use the in-cluster sampler for real Service distribution during canary testing. If the selected Pod disappears, restart the tunnel. No public Ingress, LoadBalancer or administrative web console is exposed.
 
+### Platform-specific startup
+
+| OS | Startup |
+| --- | --- |
+| Linux | Docker Engine, Python, Git, OpenSSL. Use the normal commands above; use the sudo variant only when needed for the local Docker socket. |
+| macOS | Start Docker Desktop (Linux containers), install Python, Git and OpenSSL, then use the normal commands above. |
+| Windows | Install WSL2 Ubuntu, enable Docker Desktop WSL integration, and use the Linux commands inside the WSL filesystem. No native Windows launch. |
+
+Linux amd64 is the reference verification platform. macOS, arm64 and WSL2 are compatibility targets, not independently verified external-secret runtime platforms.
+
+## External secrets workshop
+
+```mermaid
+flowchart LR
+  subgraph HOST["Owned Docker network · outside Kubernetes"]
+    BAO["OpenBao · TLS · encrypted Raft"]
+    AUD["HMAC audit"]
+    BAO --> AUD
+  end
+  subgraph K8S["Owned Kubernetes cluster"]
+    ESO["Scoped ESO controller"]
+    JWT["Dedicated SA / short-lived JWT"]
+    SEC["ESO-owned encrypted Secret copy"]
+    APP["Gateway + inventory"]
+    JWT --> ESO
+    ESO --> SEC
+    SEC --> APP
+  end
+  ESO <-->|"HTTPS / read one KV path"| BAO
+```
+
+Open **External secrets** in the console to run the identity and credential-rotation drills. The old credential must return HTTP 401 and the new credential HTTP 200 after external update, ESO synchronization and workload restart. Audit evidence and RBAC decisions are checked; no credential values are shown. A brief maintenance interruption is possible because the app consumes environment variables, not a hot-reloaded dual-key credential.
+
+Stop the console before mutating via CLI:
+
+```bash
+python3 scripts/lab.py secret-verify
+python3 scripts/lab.py secret-rotate
+```
+
+Read [trust model and limitations](docs/SECRETS.md) and [AWS Secrets Manager design](docs/AWS-SECRETS.md). The OpenBao mode is a fresh Helm lab only; GitOps remains separately owned.
+
 ## Operator workshop
 
 Run commands in a second terminal from the same checkout. Every drill verifies the locally generated cluster identity before mutating anything. The lab uses synthetic data only.
@@ -130,7 +194,9 @@ Run commands in a second terminal from the same checkout. Every drill verifies t
 | 04 — autoscaling | `python3 scripts/lab.py scale` | Generate bounded CPU-heavy HTTP traffic, require more than two ready replicas, stop the load and observe scale-in |
 | 05 — canary | `python3 scripts/lab.py canary` | Temporarily disable HPA, deploy two v1 Pods plus one v2 Pod, sample actual Service responses, promote v2, then restore v1 + HPA |
 | 06 — failed release | `python3 scripts/lab.py rollback` | Observe HTTP 503 readiness on the deliberately broken image, prove traffic still reaches v1, require a failed Helm revision and a deployed rollback |
-| 07 — complete run | `python3 scripts/lab.py acceptance` | Run the preceding verification sequence end to end |
+| 07 — external identity | `python3 scripts/lab.py secret-verify` | Scoped JWT, RBAC, bootstrap encryption and actual audit read |
+| 08 — rotate | `python3 scripts/lab.py secret-rotate` | External KV version, ESO ownership, HTTP 200 vs 401 and audit evidence |
+| 09 — complete run | `python3 scripts/lab.py acceptance` | Run the preceding verification sequence end to end |
 
 The canary traffic ratio is **approximate**, determined by eligible endpoints and actual connection selection. It is not a configured exact 33% weight. The sampler opens a fresh TCP connection per request and counts returned version and Pod identities. The canary drill temporarily removes HPA to avoid the autoscaler changing the ratio. For exact traffic splitting in a production system, use a reviewed traffic-routing controller or service mesh.
 
@@ -168,7 +234,7 @@ The GitOps drill intentionally changes the gateway Service selector, then verifi
 python3 scripts/lab.py down --yes
 ```
 
-Deletes the **single owned disposable cluster**, including its ephemeral workload state. Requires the matching cluster UID and ownership marker. Does not prune Docker, erase unrelated clusters, modify global kubeconfig, remove host images, or contact AWS. On a partial creation failure, retain `.lab/state.json` and inspect `k3d cluster list`; if ownership cannot be established, automatic deletion is intentionally refused. Do not force cleanup against an unknown cluster.
+Deletes the **single owned disposable cluster** and, if enabled, its exact owned OpenBao container. Generated local unlock credentials are removed; encrypted store and private audit evidence are retained. Requires the matching cluster UID and ownership marker. Does not prune Docker, erase unrelated clusters, modify global kubeconfig, remove host images, or contact AWS. On a partial creation failure, retain `.lab/state.json` and inspect `k3d cluster list`; if ownership cannot be established, automatic deletion is intentionally refused. Do not force cleanup against an unknown cluster.
 
 ## Architecture
 
@@ -181,12 +247,14 @@ flowchart LR
     S -. optional .-> G2[Canary gateway Pod]
     G1 -->|HTTP + shared token| I[Inventory Service / Pod]
     G2 -->|HTTP + shared token| I
-    SEC[Kubernetes Secret, generated locally] -. secretKeyRef .-> G1
+    SEC[Kubernetes Secret copy] -. secretKeyRef .-> G1
     SEC -. secretKeyRef .-> G2
     SEC -. secretKeyRef .-> I
     H[HPA] -->|desired replicas| G1
     J -. direct connection denied .-> I
   end
+  B2[External OpenBao] <-->|Scoped JWT / HTTPS| ESO[External Secrets Operator]
+  ESO --> SEC
   M[Metrics Server] -->|CPU metrics| H
   HELM[Helm release OR Argo CD] -->|desired objects| NS
 ```
@@ -212,6 +280,7 @@ sequenceDiagram
 | HPA | CPU utilization relative to requests | Scaling Pods is not scaling worker nodes |
 | NetworkPolicy | Default deny, DNS and explicit flow allowlists | Network-layer reachability versus authentication |
 | Argo CD | Git revision reconciliation and drift correction | Declarative ownership and GitOps |
+| OpenBao / ESO | External source, scoped identity and synchronization | Secret lifecycle versus application consumption |
 | Terraform / EKS | VPC, private workers, managed control plane, IAM | Local simulation versus real cloud infrastructure |
 
 ## Verification
@@ -234,7 +303,7 @@ The GitHub Actions workflow defines independent gates:
 - **Source and process tests:** Go vet, race detection, HTTP contract tests, independent real process tests and launcher safety tests.
 - **Helm and Terraform plan contracts:** Helm lint and template both configurations; initialize and validate the exact AWS provider version; run mock-provider Terraform plan assertions without credentials.
 - **Secrets and IaC security:** pinned Trivy scanner, secret scan and blocking HIGH/CRITICAL configuration scan.
-- **Real Kubernetes acceptance:** build and scan the three application images (all CRITICAL and fixable HIGH), start an isolated k3d cluster, verify actual browser requests and DOM responses from both releases, then execute the same full workshop through the authenticated browser console. No fake success or `continue-on-error` on acceptance.
+- **Real Kubernetes acceptance:** build and scan the three application images plus exact OpenBao and ESO references (all CRITICAL and fixable HIGH), start the isolated external-secret Helm cluster, verify real desktop/mobile responses and execute identity, rotation and all existing drills through the console. No fake success or `continue-on-error` on acceptance.
 - **Argo CD GitOps reconciliation:** after publication to public main, a separate cluster reconciles the exact Git revision and self-heals actual drift.
 
 Local source verification:
@@ -268,7 +337,7 @@ python3 scripts/review.py
 # If Docker needs sudo: python3 scripts/review.py --linux-sudo
 ````
 
-Run exactly one of these commands, in a fresh clone of the current published main. It installs the reviewed local tools, runs the actual browser cases and complete runtime acceptance, verifies the evidence against the checkout and writes `.lab/reference-review.json` only after success. It deliberately retains the owned cluster so you can explore and does not publish anything or contact AWS. See [release gates and evidence](docs/RELEASE.md).
+Run exactly one of these commands, in a fresh clone of the current published main. It installs the reviewed local tools, runs actual workload browser cases and full console acceptance including external identity and rotation, verifies evidence against the checkout and writes `.lab/reference-review.json` only after success. It deliberately retains the owned cluster so you can explore and does not publish anything or contact AWS. See [release gates and evidence](docs/RELEASE.md).
 
 **Evidence:** [validation record](docs/VALIDATION.md). No stable tag, container publication or green badge is claimed before the exact-source gates pass. K3s and the Argo CD bootstrap have their own upstream components; the application-image scan is not an exhaustive audit of every cluster/control-plane image.
 
@@ -276,7 +345,7 @@ Run exactly one of these commands, in a fresh clone of the current published mai
 
 - Workload namespace enforces Kubernetes Restricted Pod Security; containers are non-root, drop all capabilities, have read-only root filesystems, resource limits, probes and no mounted ServiceAccount token.
 - Default-deny ingress/egress; only DNS, probe-to-gateway and gateway-to-inventory flows are admitted. The positive and negative tests use actual in-cluster traffic when executed. NetworkPolicy is not a replacement for authentication.
-- A fresh random token is generated out-of-band and referenced by a Secret. No token is committed or printed. A Kubernetes Secret is not automatically an external vault or end-to-end encrypted channel. The local internal HTTP traffic is not mTLS.
+- External mode generates a random token in OpenBao and lets ESO own the Kubernetes copy. Core/GitOps mode uses a locally generated token. Fresh clusters enable Secret encryption at startup. No credential is committed or printed. External store traffic uses verified TLS; application-to-application HTTP is not mTLS. See [secret trust and lifecycle](docs/SECRETS.md).
 - The lab is deliberately not internet-facing. The bounded `/api/work` endpoint is for synthetic load, not a production public endpoint. No persistent customer data, external target testing or AWS credentials.
 - The launcher refuses remote Kubernetes API endpoints and mismatched cluster ownership. Explicit confirmation is required for deletion.
 - Argo CD's bootstrap installs cluster-level controller permissions **only** in its disposable local cluster; its AppProject is restricted. Production requires a separate permissions, identity, provenance and network review.
@@ -287,7 +356,8 @@ Run exactly one of these commands, in a fresh clone of the current published mai
 ```text
 cmd/platform/          Go gateway, inventory, workload client, UI and tests
 charts/platform/      Helm templates, HPA, NetworkPolicy, security context
-scripts/              Local tools, guarded lifecycle, drills and scanner
+scripts/              Guarded lifecycle, external secret bootstrap, drills and scanner
+console/              Authenticated local operator UI and real experiments
 infra/eks/            Terraform EKS, VPC, IAM, ECR and mock plan tests
 gitops/               Argo CD ownership and reconciliation guide
 tests/                Process-level and safety tests

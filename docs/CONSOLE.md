@@ -23,3 +23,7 @@ The existing v1.0.0 release remains immutable. This extension is a candidate unt
 ## Failed browser-driven review
 
 The verifier treats both PASSED and FAILED as terminal states, then requires the exact submitted operation ID, matching action and exit code zero. On a scale-out experiment a terminal failure also interrupts the metric wait. On failure it prints the bounded real operation log and stores a local `.lab/console-evidence/run-*/failure.json` report containing only the operation identity/status, source commit, mode and bounded drill output. Failure reports are not published as release evidence. No session URL or raw Secret object is stored. The underlying runtime and security gates remain unchanged. This diagnostic change does not itself resolve an underlying failed operation.
+
+## External secrets screen
+
+Fresh Helm labs with `up --external-secrets` enable the External secrets screen and fixed `secret-verify`, `secret-rotate` and `secret-reconcile` actions. Other modes cannot invoke them. Snapshots expose only ESO Ready conditions and synchronization time. Rotation evidence is allowlisted: previous/current versions, new/old HTTP status, count of newly audited reads. Privileged local drills compare the credential in memory; the web snapshot never fetches Secret values. Interrupted rotation stays failed. See [trust model](SECRETS.md).

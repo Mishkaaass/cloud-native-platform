@@ -177,6 +177,7 @@ def up(args):
     scope()
     for system_deployment in ('coredns','metrics-server'):
         try:
+            wait('system deployment '+system_deployment,lambda:obj('get','deployment',system_deployment,s=s,namespace='kube-system'),90,2)
             kub('rollout','status','deployment/'+system_deployment,'--timeout=180s',s=s,namespace='kube-system',timeout=200)
         except LabError:
             kub('get','pods','-o','wide',s=s,namespace='kube-system',check=False)
