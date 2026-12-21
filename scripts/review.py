@@ -68,7 +68,7 @@ def main():
         raise RuntimeError('Release reference review requires Linux x86-64 and CPython 3.13/3.14; other platforms remain supported targets for the core lab')
     if LAB.exists() or LAB.is_symlink():
         raise RuntimeError('Use a fresh clone with no .lab directory. Existing labs are never overwritten.')
-    for exe in ('git','docker','google-chrome'):
+    for exe in ('git','docker','google-chrome','openssl'):
         if not shutil.which(exe):
             raise RuntimeError('Missing prerequisite: '+exe)
     sha=exact_public_main()
@@ -84,17 +84,31 @@ def main():
     run(py,'scripts/lab.py',*flag,'doctor')
     # The hosted workflow owns image vulnerability scanning; this independent
     # reference review exercises real deployment and runtime behavior locally.
-    run(py,'scripts/lab.py',*flag,'up')
+    run(py,'scripts/lab.py',*flag,'up','--external-secrets')
     run(browser_py,'scripts/verify-browser.py',*flag,'--system-chrome')
-    run(py,'scripts/lab.py',*flag,'acceptance')
+    run(browser_py,'scripts/verify-console.py',*flag,'--system-chrome')
     state=json.loads((LAB/'state.json').read_text())
     evidence=list((LAB/'browser-evidence').glob('run-*/browser-acceptance.json'))
     if len(evidence)!=1:raise RuntimeError('Expected one browser evidence record from this fresh review')
     data=verify_browser(evidence[0],sha,state['source'])
+    cps=list((LAB/'console-evidence').glob('run-*/console-acceptance.json'))
+    if len(cps)!=1:raise RuntimeError('Expected one successful console receipt')
+    cp=cps[0];console=json.loads(cp.read_text())
+    expected=['secret-verify','secret-rotate','check','recovery','scale','canary','rollback','check']
+    if console.get('source_commit')!=sha or console.get('source_digest')!=state['source'] or console.get('external_secrets') is not True or [o['action'] for o in console['operations']]!=expected or any(o['exit_code']!=0 for o in console['operations']):
+        raise RuntimeError('External secret/operator acceptance incomplete')
+    rotation=console['operations'][1]['evidence']['secret_rotation']
+    if rotation['old_http']!=401 or rotation['new_http']!=200 or rotation['to_version']!=rotation['from_version']+1 or rotation['audit_reads']<1:
+        raise RuntimeError('Rotation evidence invalid')
+    wanted={'overview.png','network.png','external-secrets.png','secret-rotation.png','releases.png','scale-out.png','workshop.png','mobile.png'}
+    if {p['name'] for p in console['screenshots']}!=wanted or len(console['screenshots'])!=len(wanted):raise RuntimeError('Missing or unexpected console capture')
+    for p in console['screenshots']:
+        if sha256(cp.parent/p['name'])!=p['sha256']:raise RuntimeError('Console screenshot hash mismatch')
     if exact_public_main()!=sha:raise RuntimeError('Public main changed during review')
     result={'source_commit':sha,'source_digest':state['source'],'platform':'linux-amd64',
             'python':platform.python_version(),'browser_version':data['browser_version'],
-            'helm_acceptance':'passed','browser_acceptance':'passed',
+            'helm_acceptance':'passed','browser_acceptance':'passed','external_secrets_acceptance':'passed',
+            'console_evidence':str(cp.relative_to(ROOT)),'console_evidence_sha256':sha256(cp),
             'browser_evidence':str(evidence[0].relative_to(ROOT)),
             'browser_evidence_sha256':sha256(evidence[0]),
             'aws_provisioned':False}

@@ -26,6 +26,9 @@ DRILLS={
     'canary':('Sample and promote v2',('helm',)),
     'rollback':('Test broken release & rollback',('helm',)),
     'gitops-drill':('Repair GitOps selector drift',('gitops',)),
+    'secret-verify':('Prove external secret identity and RBAC',('helm',)),
+    'secret-rotate':('Rotate external inventory credential',('helm',)),
+    'secret-reconcile':('Resume current external credential',('helm',)),
 }
 STATIC={'/':('index.html','text/html; charset=utf-8'),
         '/app.js':('app.js','text/javascript; charset=utf-8'),
@@ -108,6 +111,12 @@ def extract_evidence(line):
     if not line.startswith('{'):return None
     try:
         data=json.loads(line)
+        if 'secret_rotation' in data:
+            q=data['secret_rotation']
+            keys={'from_version','to_version','new_http','old_http','audit_reads'}
+            if isinstance(q,dict) and set(q)==keys and all(type(q[k]) is int for k in keys) and q['from_version']>=1 and q['to_version']==q['from_version']+1 and q['new_http']==200 and q['old_http']==401 and q['audit_reads']>0:
+                return 'secret_rotation',q
+            return None
         releases=data['releases'];pods=data['pods'];n=data['requests']
         if type(n) is not int or not 1<=n<=200 or not isinstance(releases,dict) or not isinstance(pods,dict):
             return None
@@ -147,7 +156,7 @@ class Console:
 
     def scope(self):
         s=lab.scope()
-        if any(s[k]!=self.owned[k] for k in ('cluster','uid','source','mode','sudo')):
+        if any(s.get(k)!=self.owned.get(k) for k in ('cluster','uid','source','mode','sudo','external_secrets')):
             raise lab.LabError('Console ownership changed; restart console')
         return s
 
@@ -170,17 +179,30 @@ class Console:
                       'revision':st.get('sync',{}).get('revision'),'target':s.get('revision')}
             data=status_summary(resources,nodes,events,s['mode'],s.get('revision'),history,argo)
             data['cluster']=s['cluster']
+            data['external_secrets']={'enabled':bool(s.get('external_secrets'))}
+            if s.get('external_secrets'):
+                external=resource_json('get','externalsecret','inventory-credentials')
+                store=resource_json('get','secretstore','dispatch-bao')
+                def ready(o):
+                    return next((c.get('status') for c in o.get('status',{}).get('conditions',[]) if c.get('type')=='Ready'),'Unknown')
+                # No Secret objects or raw CRs enter the console snapshot.
+                data['external_secrets'].update(store_ready=ready(store),sync_ready=ready(external),
+                    refresh_time=external.get('status',{}).get('refreshTime'),provider='OpenBao / KV v2',
+                    authentication='Bound service account JWT')
             self.cached=data;self.cached_at=time.monotonic()
             return data
+
+    def allowed(self,action):
+        return action in DRILLS and self.owned['mode'] in DRILLS[action][1] and (not action.startswith('secret-') or self.owned.get('external_secrets') is True)
 
     def operations(self):
         with self.guard:
             return {'current':dict(self.operation) if self.operation else None,
                     'logs':list(self.logs),'results':[dict(x) for x in self.results],'evidence':json.loads(json.dumps(self.evidence)),
-                    'allowed':[k for k,v in DRILLS.items() if self.owned['mode'] in v[1]]}
+                    'allowed':[k for k in DRILLS if self.allowed(k)]}
 
     def start(self,action):
-        if action not in DRILLS or self.owned['mode'] not in DRILLS[action][1]:
+        if not self.allowed(action):
             raise ValueError('Operation is not allowed in this ownership mode')
         with self.guard:
             if self.closing or (self.operation and self.operation['status']=='running'):

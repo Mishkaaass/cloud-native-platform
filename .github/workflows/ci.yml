@@ -24,7 +24,7 @@ jobs:
           cache: false
       - run: go vet ./... && go test -race -cover ./...
       - run: python3 -m unittest discover -s tests -v
-      - run: bash -n scripts/setup-trivy.sh && python3 -m py_compile scripts/verify-browser.py scripts/operator_console.py scripts/verify-console.py
+      - run: bash -n scripts/setup-trivy.sh && python3 -m py_compile scripts/verify-browser.py scripts/operator_console.py scripts/verify-console.py scripts/external_secrets.py
   iac:
     name: Helm and Terraform plan contracts
     runs-on: ubuntu-latest
@@ -80,7 +80,7 @@ jobs:
   runtime:
     name: Real Kubernetes acceptance
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -94,7 +94,7 @@ jobs:
           python3 -m venv .lab/browser-venv
           .lab/browser-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-browser.txt
           .lab/browser-venv/bin/python -m pip check
-      - run: python3 scripts/lab.py up --scan
+      - run: python3 scripts/lab.py up --scan --external-secrets
       - name: Verify desktop and mobile quote flow against both real releases
         run: .lab/browser-venv/bin/python scripts/verify-browser.py --system-chrome
       - name: Complete real Helm workshop through the authenticated operator console
@@ -109,6 +109,8 @@ jobs:
             .lab/console-evidence/run-*/network.png
             .lab/console-evidence/run-*/releases.png
             .lab/console-evidence/run-*/scale-out.png
+            .lab/console-evidence/run-*/external-secrets.png
+            .lab/console-evidence/run-*/secret-rotation.png
             .lab/console-evidence/run-*/workshop.png
             .lab/console-evidence/run-*/mobile.png
           include-hidden-files: true
@@ -161,6 +163,7 @@ jobs:
             .lab/console-evidence/run-*/network.png
             .lab/console-evidence/run-*/releases.png
             .lab/console-evidence/run-*/workshop.png
+            .lab/console-evidence/run-*/external-secrets.png
             .lab/console-evidence/run-*/mobile.png
           include-hidden-files: true
           if-no-files-found: error
