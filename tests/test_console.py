@@ -1,5 +1,6 @@
 import http.client
 import json
+import shlex
 import sys
 import threading
 import unittest
@@ -40,6 +41,18 @@ class ProjectionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):c.start(action)
             c.operation={'status':'running'}
             with self.assertRaises(RuntimeError):c.start('check')
+    def test_terminal_command_matches_fixed_process_argv(self):
+        for sudo in (False,True):
+            state={'cluster':'cnlab-0123456789ab','uid':'owned','source':'a'*64,'mode':'helm','sudo':sudo}
+            with mock.patch.object(oc.lab,'scope',return_value=state),mock.patch.object(oc.threading,'Thread') as worker:
+                c=oc.Console()
+                operation=c.start('check')
+                expected=[sys.executable,str(ROOT/'scripts/lab.py'),*(['--linux-sudo'] if sudo else []),'check']
+                self.assertEqual(operation['command'],shlex.join(expected))
+                self.assertEqual(worker.call_args.kwargs['args'],(expected,))
+                self.assertEqual(c.operations()['current']['command'],operation['command'])
+                for bad in ('down','check; ls','secret-rotate'):
+                    with self.assertRaises(ValueError):c.command_for(bad)
     def test_terminal_result_requires_exact_operation_and_exit_code(self):
         data={'current':{'id':'one','action':'check','status':'passed','exit_code':0}}
         self.assertIs(oc.require_operation_passed(data,'one','check'),data)
