@@ -117,6 +117,19 @@ def extract_evidence(line):
         return 'samples',{'requests':n,'releases':releases,'pods':pods}
     except (ValueError,KeyError,TypeError):return None
 
+def require_operation_passed(data, ident, action):
+    """Require the exact submitted operation and its real terminal result."""
+    current=data.get('current') or {}
+    if current.get('id')!=ident or current.get('action')!=action:
+        raise LabErrorForReview('Operation identity mismatch: '+action)
+    if current.get('status')!='passed' or current.get('exit_code')!=0:
+        raise LabErrorForReview(f"{action} ended with status={current.get('status')} exit_code={current.get('exit_code')}")
+    return data
+
+
+class LabErrorForReview(RuntimeError):
+    """A failed browser-driven review; never a successful acceptance."""
+
 class Console:
     def __init__(self):
         self.owned=lab.scope()

@@ -99,12 +99,23 @@ def main():
                         ident=reply.json()['id']
                         expect(page.locator('#op-status')).to_have_attribute('data-operation-id',ident,timeout=30000)
                         if action=='scale':
-                            expect(page.locator('#k-pods')).to_have_text(re.compile(r'^[3-5] / [3-5]$'),timeout=240000)
+                            # Wake on either real scale-out OR a terminal result; never
+                            # wait for a measurement that a failed drill cannot produce.
+                            page.wait_for_function("""id => {
+                                const status = document.getElementById('op-status');
+                                const pods = document.getElementById('k-pods');
+                                return status.dataset.operationId === id &&
+                                    (['FAILED','PASSED'].includes(status.textContent) ||
+                                    /^[3-5] \/ [3-5]$/.test(pods.textContent));
+                            }""",arg=ident,timeout=240000)
+                            if page.locator('#op-status').inner_text()=='FAILED':
+                                oc.require_operation_passed(console.operations(),ident,action)
+                            expect(page.locator('#k-pods')).to_have_text(re.compile(r'^[3-5] / [3-5]$'),timeout=1000)
                             page.locator('[data-page="overview"]').click()
                             screenshot(page,'scale-out.png')
-                        expect(page.locator('#op-status')).to_have_text('PASSED',timeout=660000)
-                        final=console.operations()
-                        assert final['current']['id']==ident and final['current']['exit_code']==0
+                        # FAILED is terminal, not a reason to wait out the success timeout.
+                        expect(page.locator('#op-status')).to_have_text(re.compile(r'^(PASSED|FAILED)$'),timeout=660000)
+                        final=oc.require_operation_passed(console.operations(),ident,action)
                         logs='\n'.join(final['logs'])
                         expected={'check':'PASS: authenticated catalog','recovery':'PASS: Deployment replaced',
                                   'scale':'PASS: automatic scale-in','canary':'PASS: promoted real v2',
@@ -128,6 +139,20 @@ def main():
                     assert not external,external
                     result['browser_version']=browser.version
                 finally:browser.close()
+        except Exception as exc:
+            # Kept in the local ignored evidence directory. The CI release
+            # artifact allowlist does not include failure reports.
+            failure=console.operations()
+            report={'source_commit':result['source_commit'],'mode':mode,
+                    'operation':failure['current'],'logs':failure['logs']}
+            path=evidence/'failure.json'
+            path.write_text(json.dumps(report,indent=2)+'\n')
+            print('FAILED: browser-driven review: '+type(exc).__name__,flush=True)
+            print('Operation: '+json.dumps(failure['current']),flush=True)
+            for line in failure['logs'][-80:]:
+                print(line,flush=True)
+            print('Local failure diagnostics: '+str(path),flush=True)
+            raise
         finally:
             server.shutdown();thread.join(10);console.close()
     lab.scope()
