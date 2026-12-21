@@ -20,7 +20,7 @@ Operate the cluster, not just the application. Real Pods, measured autoscaling, 
 
 </div>
 
-> **Verified engineering lab.** Real Kubernetes, HPA, canary, recovery and rollback passed in [run 50682708866](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50682708866). Exact-commit GitOps and self-healing passed on [main run 50684074303](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684074303). Real desktop/mobile browser acceptance and full Helm acceptance passed in [run 50684388158](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50684388158). These are historical verified revisions; see the [release gates](docs/RELEASE.md) for the current source. No AWS resources have been provisioned.
+> **Verified engineering lab.** All five hosted verification jobs passed on [main run 50782046822](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822), source `8af35f1d7573fb8210a293327f610a2e9edd8752`, including the patched external-secret runtime, browser-driven rotation, HPA, recovery, canary, rollback and exact-revision GitOps. This is recorded evidence for that revision, not independent local or cross-platform acceptance. See [release gates](docs/RELEASE.md) before publishing a newer stable tag. No AWS resources have been provisioned.
 
 ## Start here
 
@@ -32,11 +32,11 @@ Operate the cluster, not just the application. Real Pods, measured autoscaling, 
 | [GitOps mode](#gitops-mode--argo-cd) | Separate exact-revision Argo CD cluster |
 | [AWS foundation](#from-local-kubernetes-to-aws-eks) | Private EKS, IAM, KMS and credential-free mock plans |
 
-**Original evidence:** [Hosted console screenshot archive](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50757388854/artifacts/17420211329) (limited retention) · [Stable workload release v1.0.0](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0).
+**Hosted evidence (limited retention):** [Operator console and secret rotation](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430916284) · [Desktop/mobile workload](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430159951) · [GitOps console](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17429574231) · [Stable workload release v1.0.0](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0).
 
 [<img src="https://github.com/Mishkaaass/cloud-native-platform/releases/download/v1.0.0/v1-1440.png" width="760" alt="Actual published Dispatch v1.0.0 workload capture">](https://github.com/Mishkaaass/cloud-native-platform/releases/tag/v1.0.0)
 
-The header is conceptual artwork. The screenshot is the actual stable workload, not evidence of the new secret-management candidate. New code requires its own hosted and independent local acceptance before publication.
+The header is conceptual artwork. The screenshot is the actual stable workload, not evidence of the new secret-management candidate. The linked hosted artifacts show the newer workshop on its verified revision. A new stable tag still requires independent local acceptance and evidence integrity checks.
 
 ## Why this project exists
 
@@ -59,11 +59,234 @@ The live interface displays the selected product, quantity, actual serving Pod i
 
 The original GitHub Actions archive has limited retention. The checked-in receipt permanently records the actual Pod identities, results and original PNG SHA-256 values; it is not a simulated screenshot or a fresh current-source result.
 
+## Quick start
+
+**Run locally. No AWS account, cloud credentials, API key or cloud spend required.** Choose the full external-secret workshop to experience the platform. A minimal core lab and a separate GitOps lab are also available.
+
+Recommended: 4 CPU cores, at least 8 GB available to Docker (more for ESO and Argo CD), 16 GB free disk, and approved outbound HTTPS. The launcher creates a new, uniquely named k3d cluster using a private kubeconfig in `.lab/`; your normal Kubernetes context is not changed. Use your own or an approved disposable development environment.
+
+### 1. Choose your operating system
+
+Click your operating system to expand the setup instructions. Choose only one path.
+
+#### Linux
+
+<details>
+<summary><strong>🐧 Ubuntu / Debian — full local Docker experience (recommended)</strong></summary>
+
+Install Docker Engine using the [official Docker Engine instructions](https://docs.docker.com/engine/install/). On a machine where you are authorized to install packages, install the host prerequisites:
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv openssl curl ca-certificates
+python3 --version
+openssl version
+docker version
+docker info
+```
+
+Python 3.10+ is required for the lab. For the independent release review, use Linux x86-64 with CPython 3.13/3.14, its matching venv module and Google Chrome.
+
+If Docker is not running, start it on your own development machine with `sudo systemctl start docker`. If `docker info` reports a permission error but `sudo docker info` works, use the explicit **Linux sudo** commands in step 2 instead of the standard commands.
+
+Do not run the entire Python launcher as root, change Docker socket permissions or add unnecessary privileges. Continue to **[Clone and start](#2-clone-and-start)**.
+
+</details>
+
+#### macOS
+
+<details>
+<summary><strong>🍎 Intel / Apple Silicon — Docker Desktop or Linux VM</strong></summary>
+
+1. Install [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/) and start its Linux container engine. Use a local Docker context with a Unix socket.
+2. Install Git, Python and OpenSSL with [Homebrew](https://brew.sh/), if these tools are not already available:
+
+```bash
+brew install git python openssl@3
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+python3 --version
+openssl version
+docker version
+docker info
+```
+
+3. Continue to **[Clone and start](#2-clone-and-start)** using the standard commands. Do not use `--linux-sudo` with Docker Desktop.
+
+Native macOS and ARM64 are compatibility targets, not independently release-tested platforms. Docker Desktop networking, bind mounts, UID handling and upstream image architecture support can differ. If the full external-secret track cannot run natively, use a Linux x86-64 VM with a local Docker engine; on Apple Silicon, x86-64 emulation can be slower. Do not disable TLS or change host network controls to make it work.
+
+</details>
+
+#### Windows
+
+<details>
+<summary><strong>🪟 Windows 10 / 11 — WSL 2 + Docker Desktop</strong></summary>
+
+If WSL 2 is not installed, open PowerShell as administrator on your own approved machine:
+
+```powershell
+wsl --install -d Ubuntu
+wsl --list --verbose
+```
+
+Restart if Windows requests it. Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/), select the WSL 2 engine and enable integration with your Ubuntu distribution. Do not install a second Docker daemon inside WSL when Docker Desktop integration is working.
+
+Open the **Ubuntu terminal** (not PowerShell) and install the prerequisites:
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv openssl curl ca-certificates
+cd ~
+python3 --version
+docker version
+docker info
+```
+
+Continue to **[Clone and start](#2-clone-and-start)** using the standard commands in the WSL Linux filesystem, for example under `~/projects`, not `/mnt/c`. Open the printed loopback URL in a browser on the same machine. If localhost forwarding is unavailable, use a browser inside the Linux environment or an approved Linux VM; never expose the operator console to the network.
+
+WSL 2 is a compatibility path, not an independently verified Windows release. Native PowerShell execution is not supported.
+
+</details>
+
+### 2. Clone and start
+
+Once the prerequisites above are ready, run the following in your terminal (Ubuntu terminal under WSL). Clone into a new directory; the launcher refuses to overwrite an existing lab.
+
+```bash
+git clone https://github.com/Mishkaaass/cloud-native-platform.git
+cd cloud-native-platform
+python3 scripts/tools.py
+```
+
+The installer downloads the reviewed k3d, kubectl and Helm versions into `.lab/bin/` and verifies their checksums. No global installer or `curl | sh`.
+
+**Choose one startup path:**
+
+<details open>
+<summary><strong>Standard — local Docker already accessible to your user</strong></summary>
+
+```bash
+python3 scripts/lab.py doctor
+python3 scripts/lab.py up --external-secrets
+python3 scripts/lab.py check
+```
+
+</details>
+
+<details>
+<summary><strong>Linux only — Docker requires sudo</strong></summary>
+
+```bash
+sudo -v
+python3 scripts/lab.py --linux-sudo doctor
+python3 scripts/lab.py --linux-sudo up --external-secrets
+python3 scripts/lab.py --linux-sudo check
+```
+
+Use the same `--linux-sudo` option before the action on every subsequent lab command, and on the operator console launcher. Only Docker and k3d run through sudo; kubectl and Helm remain unprivileged.
+
+</details>
+
+The full launcher builds three real application releases, creates one control-plane node and one worker node with Secret encryption, verifies CoreDNS and metrics-server, builds the security-patched OpenBao image from its pinned base, starts the external store, installs scoped ESO, synchronizes the workload credential and deploys Helm. The `check` command verifies real permitted traffic and blocked direct access to the inventory service.
+
+<details>
+<summary><strong>Alternative: minimal core lab without external secrets</strong></summary>
+
+Use a fresh checkout and omit `--external-secrets` from the chosen startup command:
+
+```bash
+python3 scripts/lab.py up
+```
+
+For Linux sudo mode use `python3 scripts/lab.py --linux-sudo up`. This mode does not demonstrate OpenBao, ESO or credential rotation and does not satisfy the full release review. Use a separate fresh checkout for [GitOps mode](#gitops-mode--argo-cd).
+
+</details>
+
+<details>
+<summary><strong>Troubleshooting — registry access, prerequisites or startup failure</strong></summary>
+
+First-time downloads require approved access to GitHub, GHCR, Docker Hub, the tool release endpoints and Alpine package repositories. If a registry denies access, check the exact public image before attempting another full startup:
+
+```bash
+docker pull ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+docker pull ghcr.io/external-secrets/external-secrets:v3.0.0
+```
+
+Use `sudo docker pull` only if your chosen Linux path requires it. These pulls may also be used as an optional preflight **before** creating a cluster. The launcher still verifies the actual runtime images and uses its patched OpenBao derivative.
+
+A denial or timeout is a blocker to diagnose, not a reason to bypass registry controls, change corporate DNS, disable TLS or use an unreviewed image. If startup has already created a lab, run `python3 scripts/lab.py status` (or the matching sudo variant) in that checkout. Retain the failure output and use the [ownership-checked cleanup instructions](#cleanup) only when you explicitly decide to remove that lab. Never use global Docker prune.
+
+</details>
+
+### 3. Open the platform
+
+**Operator console — recommended.** Start it in the same checkout after `check` passes:
+
+```bash
+python3 scripts/operator_console.py
+```
+
+Linux sudo mode:
+
+```bash
+python3 scripts/operator_console.py --linux-sudo
+```
+
+Open the private loopback session URL printed in the terminal. Keep that terminal running and the session URL private.
+
+<div align="center">
+
+**Your live Kubernetes control room**
+
+[Explore the console views](#live-operator-console) · [Run the guided experiments](#operator-workshop)
+
+</div>
+
+<details>
+<summary><strong>Open Dispatch — the real workload in a second terminal</strong></summary>
+
+From the same checkout:
+
+```bash
+python3 scripts/lab.py open --port 18081
+```
+
+If the lab was created with sudo:
+
+```bash
+python3 scripts/lab.py --linux-sudo open --port 18081
+```
+
+<div align="center">
+
+### [Open Dispatch](http://127.0.0.1:18081)
+
+`http://127.0.0.1:18081`
+
+</div>
+
+If port 18081 is occupied, use `--port 0` and open the actual loopback URL printed by kubectl. Select headphones, quantity 2, and request a live quote. The response includes the actual serving Pod, release, subtotal and shipping.
+
+The port-forward selects a backing Pod; it is not a per-request load balancer. Use the in-cluster sampler to measure canary traffic. If the selected Pod disappears, restart the tunnel. Ctrl+C closes only this tunnel. No public Ingress or administrative web console is exposed.
+
+</details>
+
+### 4. Try the engineering workshop
+
+| Start with | What you can prove |
+| :--- | :--- |
+| Overview & workloads | Real nodes, Pods, readiness and Service endpoints |
+| Network & secrets | Allowed traffic, denied access and secret references |
+| External secrets | JWT identity, RBAC, audit, synchronization and credential rotation |
+| Self-healing & scaling | Actual replacement Pods and HPA scale-out/scale-in |
+| Release management | Canary traffic, promotion, failed readiness and rollback |
+
+Follow the [operator workshop](#operator-workshop) and [external secrets workshop](#external-secrets-workshop) for the full sequence. Use either the console or CLI for mutations, never both at once. When finished, close the console and optional port-forward with Ctrl+C; the cluster is retained. See [cleanup](#cleanup) to remove only the owned disposable lab.
+
 ## Live operator console
 
 The main experience is the **local platform console**, not a second business application. It uses the existing isolated cluster and fixed operator commands. Live views show actual ready Nodes, Pods, Service endpoints, HPA CPU samples, events, policy objects, Secret references (never values), and Helm history or Argo CD status depending on ownership mode. Run the real experiments from the workshop; the console records their exit status and actual output, including measured traffic distribution and load counts.
 
-After the quick start below, launch from the same checkout:
+After the quick start above, launch from the same checkout:
 
 ```bash
 python3 scripts/operator_console.py
@@ -84,71 +307,6 @@ Open the **private session URL printed in the terminal**. The console binds to a
 | Cloud foundation | Existing Terraform/EKS/IAM design and credential-free mock plan commands, not a live AWS cluster |
 
 The dashboard's topology is a configured request-path view based on current API observations, not a packet capture. CPU history is collected in the browser and missing metrics remain unavailable. The external-secret view distinguishes actual ESO conditions from successful drills. Core/GitOps mode does not claim external vault integration. No cloud acceptance is claimed. Its browser verification is part of the required runtime gate; screenshots are collected from actual successful execution.
-
-## Quick start
-
-**No AWS account, cloud credentials or cloud spend.** The local platform creates a new k3d/K3s cluster in your local Docker engine and stores its private kubeconfig in `.lab/`. The cluster name is unique. Your normal Kubernetes context is not changed.
-
-### 1. Prepare your machine
-
-| Platform | Prerequisites |
-| --- | --- |
-| Linux (reference target: amd64) | Docker Engine with a working local Unix socket, Python 3.10+, Git |
-| macOS (Intel / Apple Silicon) | Docker Desktop running with Linux containers and a local Unix socket, Python 3.10+, Git |
-| Windows | WSL2 Ubuntu, Docker Desktop with WSL integration, Python 3.10+, Git **inside WSL2** |
-
-Recommended: 4 CPU cores, at least 8 GB available to Docker (more for Argo CD and ESO), 16 GB free disk, approved outbound HTTPS. OpenSSL is required for the external-secret track. Do not change corporate DNS or network controls to obtain downloads. macOS and WSL2 support are implementation targets, not verified acceptance platforms. On Windows keep the checkout in the WSL Linux filesystem. No native Windows or remote Docker engine support.
-
-```bash
-git clone https://github.com/Mishkaaass/cloud-native-platform.git
-cd cloud-native-platform
-python3 scripts/tools.py
-python3 scripts/lab.py doctor
-```
-
-The tool installer downloads K3d v5.9.0, kubectl v1.37.4 and Helm v3.22.2 to `.lab/bin`, verifying their checksums. No global installer or `curl | sh`. The K3s runtime tag is `v1.37.4-k3s1`. Initial Docker pulls may take time; no installation is hidden.
-
-### 2. Deploy and verify
-
-```bash
-python3 scripts/lab.py up --external-secrets
-python3 scripts/lab.py check
-python3 scripts/operator_console.py
-```
-
-The launcher builds three real releases and a security-patched OpenBao derivative (signed Alpine packages on a pinned base), creates one control-plane node and one worker node with Secret encryption, checks CoreDNS and metrics-server, starts OpenBao outside Kubernetes, installs scoped ESO, synchronizes the external credential and deploys Helm. For the minimal core lab without the external store, omit --external-secrets. Existing labs are not overwritten. `check` runs real in-cluster jobs, verifies the gateway can retrieve inventory, and requires that DNS resolution succeeds but a direct TCP connection to inventory from a probe is blocked.
-
-Linux users whose Docker socket requires sudo can use the following explicit alternative. Use the same flag on **every** subsequent lab command. Only Docker and k3d run via sudo; kubectl and Helm remain unprivileged.
-
-```bash
-sudo -v
-python3 scripts/lab.py --linux-sudo doctor
-python3 scripts/lab.py --linux-sudo up --external-secrets
-python3 scripts/lab.py --linux-sudo check
-python3 scripts/operator_console.py --linux-sudo
-```
-
-Do not add broad socket permissions or run the whole launcher as root. `--scan` is intended for a non-sudo Docker CI runner.
-
-### 3. Open the existing workload (optional)
-
-```bash
-python3 scripts/lab.py open --port 0
-```
-
-Open the **loopback URL printed by kubectl**. Port 0 chooses an available port; use `--port 18081` if you prefer a fixed available port. Select the headphones, quantity 2, and request a live quote. The returned release, Pod name, subtotal and shipping come from the application. Keep this terminal open; Ctrl+C stops only the tunnel.
-
-A Kubernetes port-forward is an administrative tunnel: it selects a backing Pod, not a per-request weighted load balancer. Use the in-cluster sampler for real Service distribution during canary testing. If the selected Pod disappears, restart the tunnel. No public Ingress, LoadBalancer or administrative web console is exposed.
-
-### Platform-specific startup
-
-| OS | Startup |
-| --- | --- |
-| Linux | Docker Engine, Python, Git, OpenSSL. Use the normal commands above; use the sudo variant only when needed for the local Docker socket. |
-| macOS | Start Docker Desktop (Linux containers), install Python, Git and OpenSSL, then use the normal commands above. |
-| Windows | Install WSL2 Ubuntu, enable Docker Desktop WSL integration, and use the Linux commands inside the WSL filesystem. No native Windows launch. |
-
-Linux amd64 is the reference verification platform. macOS, arm64 and WSL2 are compatibility targets, not independently verified external-secret runtime platforms.
 
 ## External secrets workshop
 
@@ -173,18 +331,20 @@ flowchart LR
 
 Open **External secrets** in the console to run the identity and credential-rotation drills. The old credential must return HTTP 401 and the new credential HTTP 200 after external update, ESO synchronization and workload restart. Audit evidence and RBAC decisions are checked; no credential values are shown. A brief maintenance interruption is possible because the app consumes environment variables, not a hot-reloaded dual-key credential.
 
-Stop the console before mutating via CLI:
+Stop the console before mutating via CLI. If the lab was started with sudo, insert `--linux-sudo` before each action:
 
 ```bash
 python3 scripts/lab.py secret-verify
 python3 scripts/lab.py secret-rotate
 ```
 
+If rotation is interrupted, run `python3 scripts/lab.py secret-reconcile` (or the matching sudo variant) to converge on the current external credential rather than repeat the rotation. This is a recovery action, not a mandatory extra rotation.
+
 Read [trust model and limitations](docs/SECRETS.md) and [AWS Secrets Manager design](docs/AWS-SECRETS.md). The OpenBao mode is a fresh Helm lab only; GitOps remains separately owned.
 
 ## Operator workshop
 
-Run commands in a second terminal from the same checkout. Every drill verifies the locally generated cluster identity before mutating anything. The lab uses synthetic data only.
+Run commands in a second terminal from the same checkout, with the console stopped before mutations. If using Linux sudo mode, insert `--linux-sudo` before each lab action. Every drill verifies the locally generated cluster identity before mutating anything. The lab uses synthetic data only.
 
 | Stage | Run | Observe / prove |
 | --- | --- | --- |
@@ -230,8 +390,12 @@ The GitOps drill intentionally changes the gateway Service selector, then verifi
 
 ### Cleanup
 
+Stop the console and any optional port-forward with Ctrl+C first. When you explicitly want to remove the owned lab, choose the same mode used at startup:
+
 ```bash
 python3 scripts/lab.py down --yes
+# OR Linux sudo mode:
+# python3 scripts/lab.py --linux-sudo down --yes
 ```
 
 Deletes the **single owned disposable cluster** and, if enabled, its exact owned OpenBao container. Generated local unlock credentials are removed; encrypted store and private audit evidence are retained. Requires the matching cluster UID and ownership marker. Does not prune Docker, erase unrelated clusters, modify global kubeconfig, remove host images, or contact AWS. On a partial creation failure, retain `.lab/state.json` and inspect `k3d cluster list`; if ownership cannot be established, automatic deletion is intentionally refused. Do not force cleanup against an unknown cluster.
@@ -284,6 +448,10 @@ sequenceDiagram
 | Terraform / EKS | VPC, private workers, managed control plane, IAM | Local simulation versus real cloud infrastructure |
 
 ## Verification
+
+### Latest verified external-secret revision (2026-12-21)
+
+All five jobs on [run 50782046822](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822) passed on `8af35f1d7573fb8210a293327f610a2e9edd8752`: source/process, Helm/Terraform, security, real Kubernetes/browser/console acceptance and exact-revision Argo CD reconciliation. The hosted logs record successful OpenBao TLS, encrypted Raft, revoked bootstrap root, ESO synchronization, browser-initiated identity and rotation, recovery, autoscaling, canary and rollback. [Console evidence](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430916284) · [Workload evidence](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17430159951) · [GitOps evidence](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17429574231) · [Terraform lock artifact](https://github.com/Mishkaaass/cloud-native-platform/actions/runs/50782046822/artifacts/17429318815). Artifact metadata and hosted results are not a substitute for the independent release review below.
 
 ### Measured hosted acceptance (2026-12-20)
 
