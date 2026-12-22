@@ -147,6 +147,57 @@ class ExternalSecretsTests(unittest.TestCase):
                 scanner.side_effect=ext.lab.LabError("security gate")
                 with self.assertRaisesRegex(ext.lab.LabError,"security gate"):
                     ext.scan_image(image,root,"bao-image")
+    def test_init_and_unseal_allow_slow_raft_without_relaxing_normal_requests(self):
+        bao=ext.Bao.__new__(ext.Bao);bao.port=12345
+        response=mock.MagicMock()
+        response.__enter__.return_value.status=200
+        response.__enter__.return_value.read.return_value=b'{"ok":true}'
+        bao.opener=mock.Mock()
+        def slow_response(request,timeout):
+            if request.full_url.endswith(("/sys/init","/sys/unseal")) and request.get_method()=="POST" and timeout<30:
+                raise TimeoutError("private transport detail")
+            return response
+        bao.opener.open.side_effect=slow_response
+        self.assertEqual(bao.post("sys/init",{},timeout=180),{"ok":True})
+        self.assertEqual(bao.post("sys/unseal",{},timeout=180),{"ok":True})
+        self.assertEqual(bao.get("sys/init"),{"ok":True})
+        self.assertEqual([c.kwargs["timeout"] for c in bao.opener.open.call_args_list],[180,180,10])
+        with self.assertRaisesRegex(ext.lab.LabError,"POST sys/init: TLS/API unavailable \\(TimeoutError\\)") as error:
+            bao.post("sys/init",{"private":"not-to-print"})
+        self.assertNotIn("private",str(error.exception))
+    def test_initialize_saves_share_before_unseal_without_persisting_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bao=mock.Mock();bao.root=Path(tmp)
+            bao.get.side_effect=lambda path:{"initialized":False} if path=="sys/init" else {"sealed":False}
+            def post(path,payload,*,timeout):
+                self.assertEqual(timeout,180)
+                if path=="sys/init":
+                    return {"keys_base64":["test-share"],"root_token":"test-root"}
+                self.assertEqual(path,"sys/unseal")
+                self.assertEqual((bao.root/"unseal.key").read_text(),"test-share\n")
+                self.assertEqual((bao.root/"unseal.key").stat().st_mode & 0o777,0o600)
+                return {"sealed":False}
+            bao.post.side_effect=post
+            self.assertEqual(ext.initialize(bao),"test-root")
+            self.assertEqual(bao.post.call_args_list,[
+                mock.call("sys/init",{"secret_shares":1,"secret_threshold":1},timeout=180),
+                mock.call("sys/unseal",{"key":"test-share"},timeout=180)])
+            self.assertEqual([p.name for p in bao.root.iterdir()],["unseal.key"])
+    def test_lost_init_response_never_retries_or_unseals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bao=mock.Mock();bao.root=Path(tmp)
+            bao.get.side_effect=[{"initialized":False},{"initialized":False},{"initialized":True}]
+            bao.post.side_effect=ext.lab.LabError("private transport detail")
+            with self.assertRaisesRegex(ext.lab.LabError,"initialized=true. No retry") as error:
+                ext.initialize(bao)
+            self.assertNotIn("private",str(error.exception))
+            bao.post.assert_called_once_with("sys/init",{"secret_shares":1,"secret_threshold":1},timeout=180)
+            self.assertEqual(list(bao.root.iterdir()),[])
+    def test_initialize_refuses_existing_store(self):
+        bao=mock.Mock();bao.get.return_value={"initialized":True}
+        with self.assertRaisesRegex(ext.lab.LabError,"Pre-existing external storage refused"):
+            ext.initialize(bao)
+        bao.post.assert_not_called()
     def test_private_file_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"local";ext.private_write(p,"private")

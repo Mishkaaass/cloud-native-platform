@@ -20,6 +20,8 @@ In a fresh clone:
 
 If Docker requires sudo on Linux, put --linux-sudo before every lab command and on the console launcher. OpenSSL is required. Open the private session URL printed by the console. The startup checks CoreDNS and metrics-server before deployment and reports unavailable dependencies without changing the host network. Public OpenBao/ESO image pulls and the OpenBao patch build use fresh private credential-free CLI configs inside the ignored lab directory, with the explicitly selected local Unix Docker endpoint. Existing Docker credentials and contexts are not changed. The normal context lookup remains read-only. Registry failures fail closed, without falling back to cached or unreviewed images.
 
+**Slow OpenBao initialization:** the one-shot Raft initialization and unseal API calls have a 180-second client response timeout; routine TLS requests still use 10 seconds. Initialization must not be retried if its response is lost: the server may have committed the initial state even when the client did not receive the unseal share and bootstrap root token. A read-only status probe reports initialized=true/false/unknown without printing credentials. Keep the failed owned lab for diagnosis. If the initialization response was lost, only explicitly clean up that disposable lab using the ownership-checked `down --yes` command and start a fresh lab. Do not reset another store, disable TLS, expose credentials, or substitute the core mode for full release acceptance.
+
 In **External secrets**, run the identity experiment, then rotate the credential. Alternatively stop the console before CLI mutations:
 
     python3 scripts/lab.py secret-verify
