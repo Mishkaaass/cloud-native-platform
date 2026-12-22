@@ -126,26 +126,28 @@ class Bao:
                 raise lab.LabError("External endpoint changed; refuse credentials")
         self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),
             urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(self.root/"config/ca.crt"))))
-    def call(self,path,method="GET",payload=None,token=None,allowed=(200,204)):
+    def call(self,path,method="GET",payload=None,token=None,allowed=(200,204),*,timeout=10):
         if not re.fullmatch(r"[a-zA-Z0-9/_-]+",path):raise lab.LabError("Invalid API path")
         headers={"Content-Type":"application/json"}
         if token:headers["X-Vault-Token"]=token
         req=urllib.request.Request(f"https://127.0.0.1:{self.port}/v1/{path}",
             data=None if payload is None else json.dumps(payload).encode(),headers=headers,method=method)
         try:
-            with self.opener.open(req,timeout=10) as response:
+            with self.opener.open(req,timeout=timeout) as response:
                 status=response.status;body=response.read(1024*1024+1)
         except urllib.error.HTTPError as exc:
             status=exc.code;exc.close();body=b""
-        except (urllib.error.URLError,TimeoutError,OSError):
-            raise lab.LabError("External store TLS/API unavailable") from None
+        except (urllib.error.URLError,TimeoutError,OSError) as exc:
+            reason=exc.reason if isinstance(exc,urllib.error.URLError) else exc
+            # Report the operation and exception class, never raw response, token or URL error detail.
+            raise lab.LabError(f"External store {method} {path}: TLS/API unavailable ({type(reason).__name__})") from None
         if status not in allowed or len(body)>1024*1024:
             raise lab.LabError(f"External store {method} {path}: HTTP {status}")
         # Never expose raw responses or request bodies in error output.
         try:return status,json.loads(body) if body else {}
         except ValueError:raise lab.LabError("Invalid external store response") from None
     def get(self,path,token=None):return self.call(path,token=token)[1]
-    def post(self,path,payload,token=None):return self.call(path,"POST",payload,token)[1]
+    def post(self,path,payload,token=None,*,timeout=10):return self.call(path,"POST",payload,token,timeout=timeout)[1]
 
 def certificate(root):
     c=root/"config";c.mkdir(mode=0o700)
@@ -242,14 +244,36 @@ def jwt_login(bao,s,sa=READER,audience=AUDIENCE,allowed=(200,)):
             raise lab.LabError("Unexpected JWT policy or lease")
         return a["client_token"]
 
-def configure(s,bao):
-    lab.wait("OpenBao HTTPS initialization",lambda:"initialized" in bao.get("sys/init"),90,2)
-    if bao.get("sys/init")["initialized"]:raise lab.LabError("Pre-existing external storage refused")
-    init=bao.post("sys/init",{"secret_shares":1,"secret_threshold":1})
-    key,admin=init["keys_base64"][0],init["root_token"]
+def initialize(bao):
+    lab.wait("OpenBao HTTPS initialization",lambda:type(bao.get("sys/init").get("initialized")) is bool,90,2)
+    if bao.get("sys/init")["initialized"] is not False:
+        raise lab.LabError("Pre-existing external storage refused")
+    # Raft initialization can commit before the HTTP response is delivered.
+    # On slower machines it needs more than the normal 10-second API timeout.
+    # Never retry this one-shot request or persist the bootstrap root token.
+    print("Initializing OpenBao Raft (one request; extended 180s response timeout)",flush=True)
+    try:
+        init=bao.post("sys/init",{"secret_shares":1,"secret_threshold":1},timeout=180)
+        key,admin=init["keys_base64"][0],init["root_token"]
+        if not isinstance(key,str) or not key or not isinstance(admin,str) or not admin:
+            raise ValueError("Incomplete init response")
+    except (lab.LabError,KeyError,IndexError,TypeError,ValueError):
+        status="unknown"
+        try:
+            initialized=bao.get("sys/init").get("initialized")
+            if type(initialized) is bool:status=str(initialized).lower()
+        except (lab.LabError,TypeError,ValueError,AttributeError):
+            pass
+        raise lab.LabError("OpenBao initialization response unavailable or incomplete; initialized="+status+
+                           ". No retry: preserve the owned failed lab for diagnosis; a fresh owned lab is required if the response was lost.") from None
+    # Persist the sole unseal share before attempting another mutation.
     private_write(bao.root/"unseal.key",key+"\n")
-    bao.post("sys/unseal",{"key":key})
+    bao.post("sys/unseal",{"key":key},timeout=180)
     lab.wait("OpenBao active and unsealed",lambda:bao.get("sys/health").get("sealed") is False,90,2)
+    return admin
+
+def configure(s,bao):
+    admin=initialize(bao)
     lab.wait("declarative audit device active",lambda:"dispatch/" in bao.get("sys/audit",admin),60,2)
     bao.post("sys/mounts/kv",{"type":"kv","options":{"version":"2"}},admin)
     bao.post("sys/policies/acl/dispatch-sync",{"policy":SYNC_POLICY},admin)
