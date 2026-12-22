@@ -12,7 +12,13 @@ Operate a real local Kubernetes platform. Learn how workloads stay available, se
 ![Argo CD](https://img.shields.io/badge/Argo_CD-GitOps-EF7B4D?style=flat-square&logo=argo&logoColor=white)
 ![Terraform](https://img.shields.io/badge/Terraform-AWS_EKS-844FBA?style=flat-square&logo=terraform&logoColor=white)
 ![OpenBao](https://img.shields.io/badge/OpenBao-2.7.4-44546A?style=flat-square)
-![ESO](https://img.shields.io/badge/External_Secrets-3.0.0-147D92?style=flat-square)
+[![External Secrets Operator (ESO)](https://img.shields.io/badge/ESO-3.0.0-147D92?style=flat-square)](docs/SECRETS.md)
+[![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)](scripts/)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
+[![k3d](https://img.shields.io/badge/k3d-326CE5?style=flat-square)](scripts/tools.py)
+[![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/)
+[![Playwright](https://img.shields.io/badge/Playwright-2EAD33?style=flat-square)](requirements-browser.txt)
+[![Trivy](https://img.shields.io/badge/Trivy-1904DA?style=flat-square)](scripts/setup-trivy.sh)
 
 [Quick start](#quick-start) · [Live console](#live-operator-console) · [External secrets](#external-secrets-workshop) · [Workshop](#operator-workshop) · [Architecture](#architecture) · [Verification](#verification) · [AWS](#from-local-kubernetes-to-aws-eks)
 
